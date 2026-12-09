@@ -9,7 +9,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('EraGameApp launches GameLibraryPage, plays Starport Chronicle, and updates persistent summary', (
+  testWidgets('EraGameApp launches GameLibraryPage, plays Starport Chronicle, and exposes debug toolbar in debug mode', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -19,7 +19,7 @@ void main() {
     await tester.pumpWidget(const EraGameApp());
     await tester.pumpAndSettle();
 
-    // 游戏库主页应展示两款已装配游戏
+    // 游戏库主页应展示已装配游戏
     expect(find.text('ERA 游戏库'), findsOneWidget);
     expect(find.text('星港纪事'), findsOneWidget);
     expect(find.text('新游开发模板'), findsOneWidget);
@@ -27,6 +27,11 @@ void main() {
     // 点击「星港纪事」的进入游戏按钮
     await tester.tap(find.text('进入游戏').first);
     await tester.pumpAndSettle();
+
+    // 调试模式下应可见开发者调试工具栏与顶栏「调试」开关
+    expect(find.text('热刷新 (F5)'), findsOneWidget);
+    expect(find.text('直达测试'), findsOneWidget);
+    expect(find.text('数值速调'), findsOneWidget);
 
     // 标题画面应展示游戏标题与开始按钮
     expect(find.text('星港纪事'), findsWidgets);
@@ -38,6 +43,18 @@ void main() {
 
     expect(find.textContaining('林砚'), findsWidgets);
     expect(find.textContaining('艾莉亚'), findsWidgets);
+
+    // 点击「热刷新 (F5)」应立即更新热重载计数反馈
+    await tester.tap(find.text('热刷新 (F5)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('热重载 #1'), findsOneWidget);
+
+    // 打开「直达测试」弹窗并确认可见剧情/指令/地点分栏
+    await tester.tap(find.text('直达测试'));
+    await tester.pumpAndSettle();
+    expect(find.text('开发直达测试'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
 
     // 点击顶栏「游戏库」返回主页，确认持久化进度与「继续上次旅程」横幅出现
     await tester.tap(find.text('游戏库'));

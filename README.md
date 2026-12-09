@@ -7,14 +7,16 @@
 - **Flutter 风格 `EraNode` 声明式树**：
   - 使用 `Sequence`、`Narrate`、`Say`、`Heading`、`Meter`、`Notice`、`Mutate`、`CheckNode`、`Menu`、`ActionButton` 与原生 Dart `if` / `for`、`switch` 表达式编写全部剧情与玩法。
   - 继承 `StatelessEraNode` 抽离可复用叙事组件；继承 `EraScene` 实现自定义页面，引擎自动为 `ActionButton` 分配编号、绑定闭包并生成底部快捷栏。
-- **开发期无损热重载（Hot Reload）**：
-  - `GameSessionPage` 覆写 Flutter `State.reassemble()` 并调用 `EraEngine.hotReload()`。
-  - 修改游戏文案、指令逻辑、场景布局或事件条件后，按 Flutter 热重载键 `r` 即可**保留当前角色数值、天数、背包与所在场景**，实时重载全部模组定义并重绘当前场景（且不会重复叠加事件监听）。
+- **桌面端全自动无损热重载与断点热重放**：
+  - **动态游戏清单**：`installedGames` 采用顶层 getter，新增游戏或修改卡片标题/简介/标签后按 `r` 即可在游戏库主页生效，无需 Hot Restart。
+  - **帧后安全刷新 + 模板运行态同步**：`GameSessionPage.reassemble()` 在帧后安全阶段自动重装模组定义，将修改后的角色名字、称谓、上限、新增能力/特质与新增同伴、时段名称与动态商店货架即时同步至运行中的 `GameState` 与全部界面（顶栏/终端/快捷栏/侧边栏）。
+  - **断点无损热重放**：每次执行指令或剧情前自动记录内存断点；停在 `Menu`/`Pause` 中途按 `r`，或开启「自动重放」/ 按 `F6`，引擎会自动回滚至执行前状态（不重复扣体力与推进时段）并用最新代码立刻重跑最新文案。
+- **桌面端开发调试工具栏（仅 `kDebugMode` 启用）**：
+  - 支持 `F5` 手动热刷新、`F6` 重放上一步、「自动重放」开关、「直达测试」（一键拉起任意剧情/指令/地点瞬移）、「数值速调」（回满基础槽、增减资金、调节能力与好感、清空一次性事件）及「重置本局」；Release 打包时自动移除。
 - **真正跨端的数据持久化（`shared_preferences`）**：
-  - `lib/storage/prefs_save_storage.dart` 提供按 `gameId` 命名空间彻底隔离的 `SharedPreferencesSaveStorage`，覆盖 Android / iOS / macOS / Windows / Linux / Web，自动存档、手动存档槽位与 JSON 导入导出均持久落盘。
+  - `lib/storage/prefs_save_storage.dart` 提供按 `gameId` 命名空间彻底隔离的 `SharedPreferencesSaveStorage`，覆盖 Windows / macOS / Linux / Android / iOS / Web。
 - **模块化游戏库主页与合集部署 (`lib/games/`)**：
   - 内置专门的 `GameLibraryPage` 游戏库主页，展示全部已装配模块、本地持久化存档摘要与「继续上次旅程」一键续玩。
-  - 默认内置两款独立模块：`lib/games/starport_chronicle/`（完整示范《星港纪事》）与 `lib/games/starter_template/`（约百行可运行的极简开发骨架）。
 
 ## 散装开发：如何新增一款模块化游戏
 
@@ -41,10 +43,10 @@
    import 'my_new_game/my_new_game.dart';
    export 'my_new_game/my_new_game.dart';
 
-   final List<GameEntry> installedGames = <GameEntry>[
+   List<GameEntry> get installedGames => <GameEntry>[
      starportChronicleGame,
      starterTemplateGame,
-     myNewGame, // 新增一行即可自动出现在游戏库主页，并拥有独立持久化存档空间
+     myNewGame, // 保存后按 Flutter 热重载键 r 即可立即出现在主页
    ];
    ```
 
@@ -62,16 +64,16 @@ void main() {
 
 - `lib/core/`：纯 Dart 零 UI 依赖内核（`EraNode`、`EraScene`、`EraEngine`、`CheckSystem`、`InventoryService`、`SaveManager`、`GameEntry`）
 - `lib/storage/`：基于 `shared_preferences` 的跨端持久化存储适配层
-- `lib/games/`：独立游戏模块目录与统一清单入口 `games.dart`
-- `lib/ui/`：游戏库主页（`GameLibraryPage`）、热重载会话宿主（`GameSessionPage`）及现代暗色双栏控制台（`GameShell`）
+- `lib/games/`：独立游戏模块目录与动态清单入口 `games.dart`
+- `lib/ui/`：游戏库主页（`GameLibraryPage`）、热重载会话宿主（`GameSessionPage`）、开发调试工具栏（`DevDebugToolbar`）及现代暗色双栏控制台（`GameShell`）
 
 ## 本地运行与测试
 
-在安装有 Flutter 3.x（Dart 3.5+）的环境中执行：
+在安装有 Flutter 3.x（Dart 3.5+）的桌面环境中执行：
 
 ```bash
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter run -d windows # 或 macos / linux
 ```

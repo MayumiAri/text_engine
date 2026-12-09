@@ -1,6 +1,0 @@
-{
-  "summary":  "支持 Flutter 无损热重载、shared_preferences 跨端持久化与模块化多游戏合集主页的升级方案：引入引擎 hotReload() 协调机制、按游戏 ID 隔离的持久化存档存储、专门的游戏库主页，以及单行注册扩展的多游戏模块化架构（内置星港纪事与极简开箱模板）。",
-  "updatedAt":  "2026-12-09T09:23:39.602977701Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}

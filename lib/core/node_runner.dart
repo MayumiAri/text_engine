@@ -24,6 +24,7 @@ abstract class NodeExecutionHost {
   Future<void> startNewGame();
   Future<bool> loadFromSlot(String slotId);
   void openSaveDialogFromScene();
+  void onBeforeRunStory(EraStory story);
 }
 
 /// 场景渲染时自动收集到的按钮路由绑定项
@@ -257,6 +258,7 @@ class EraNodeRunner {
 
   /// 执行具名 EraStory 多节点剧情图（支持 JumpTo 循环安全跳转）
   Future<void> runStory(EraStory story, NodeExecutionHost host) async {
+    host.onBeforeRunStory(story);
     String? currentId = story.startNodeId;
     int safetySteps = 0;
     const maxSteps = 200;

@@ -22,7 +22,58 @@ enum InputWaitMode {
   anyKey,
 }
 
-/// 内部会话中断异常：重启或读档时安全终止旧主循环，杜绝并发双循环
+/// 热重放内存断点的行动类型
+enum ActionCheckpointKind {
+  command,
+  story,
+}
+
+/// 行动执行前的轻量内存快照（用于热重载后无损回滚并重放最新代码）
+class ActionCheckpoint {
+  final ActionCheckpointKind kind;
+  final String targetId;
+  final String label;
+  final Map<String, dynamic> preStateJson;
+  final DateTime capturedAt;
+
+  const ActionCheckpoint({
+    required this.kind,
+    required this.targetId,
+    required this.label,
+    required this.preStateJson,
+    required this.capturedAt,
+  });
+}
+
+/// 热重载本次执行的重绘模式
+enum HotReloadMode {
+  sceneRedrawn,
+  replayedLastAction,
+  definitionsOnly,
+}
+
+/// 单次热重载的结果报告（供桌面开发者调试条展示简洁实时反馈）
+class HotReloadReport {
+  final int sequence;
+  final DateTime timestamp;
+  final int syncedCharacters;
+  final int addedCharacters;
+  final bool locationFallbackApplied;
+  final HotReloadMode mode;
+  final String summary;
+
+  const HotReloadReport({
+    required this.sequence,
+    required this.timestamp,
+    required this.syncedCharacters,
+    required this.addedCharacters,
+    required this.locationFallbackApplied,
+    required this.mode,
+    required this.summary,
+  });
+}
+
+/// 内部会话中断异常：重启、读档或断点重放时安全终止旧主循环，杜绝并发双循环
 class _SessionCancelledException implements Exception {
   const _SessionCancelledException();
 }
@@ -43,7 +94,7 @@ abstract class EraModule {
 typedef EraModuleFactory = EraModule Function();
 
 /// ERA 纯 Dart 声明式文字游戏主引擎。
-/// 同时作为 EraContext、NodeExecutionHost 与 BuiltInSceneServices，支持无损保留进度的热重载。
+/// 同时作为 EraContext、NodeExecutionHost 与 BuiltInSceneServices，支持全自动模板同步与断点热重放。
 class EraEngine extends EraContext
     with EngineObservable
     implements NodeExecutionHost, BuiltInSceneServices {
@@ -76,16 +127,36 @@ class EraEngine extends EraContext
   Completer<dynamic>? _inputCompleter;
   InputWaitMode _waitMode = InputWaitMode.none;
   bool _isWaitingSceneInput = false;
+  bool _isExecutingCommand = false;
+  bool _suppressCheckpointCapture = false;
   String _inputPrompt = '输入指令编号或点击上方按钮...';
   int _sessionGeneration = 0;
   bool _isRunning = false;
 
+  int _hotReloadCount = 0;
+  HotReloadReport? _lastHotReloadReport;
+  ActionCheckpoint? _lastActionCheckpoint;
+  bool _autoReplayOnHotReload = false;
+
   InputWaitMode get waitMode => _waitMode;
-  bool get isWaitingInput => _inputCompleter != null && !_inputCompleter!.isCompleted;
+  bool get isWaitingInput =>
+      _inputCompleter != null && !_inputCompleter!.isCompleted;
   bool get isWaitingAnyKey => isWaitingInput && _waitMode == InputWaitMode.anyKey;
   String get inputPrompt => _inputPrompt;
   bool get isRunning => _isRunning;
   EraScene? get currentScene => scenes.current;
+
+  int get hotReloadCount => _hotReloadCount;
+  HotReloadReport? get lastHotReloadReport => _lastHotReloadReport;
+  ActionCheckpoint? get lastActionCheckpoint => _lastActionCheckpoint;
+  bool get canReplayLastAction => _lastActionCheckpoint != null;
+  bool get autoReplayOnHotReload => _autoReplayOnHotReload;
+
+  set autoReplayOnHotReload(bool value) {
+    if (_autoReplayOnHotReload == value) return;
+    _autoReplayOnHotReload = value;
+    notifyListeners();
+  }
 
   @override
   EraContext get context => this;
@@ -144,7 +215,7 @@ class EraEngine extends EraContext
   }
 
   // ===========================================================================
-  // 模组与内容注册（支持热重载无损重建）
+  // 模组与内容注册（支持无损热重载 + 模板到运行态智能同步）
   // ===========================================================================
 
   /// 通过工厂函数注册模组（推荐：支持 Flutter Hot Reload 时重新构造并刷新全部定义）
@@ -155,6 +226,15 @@ class EraEngine extends EraContext
     module.onRegister(this);
     registry.recordModuleSummary('${module.name} v${module.version}');
     notifyListeners();
+  }
+
+  /// 更新主模组工厂（供 GameSessionPage 在热重载时刷新最新 GameEntry 的构造器）
+  void updatePrimaryModuleFactory(EraModuleFactory factory) {
+    if (_moduleFactories.isEmpty) {
+      registerModuleFactory(factory);
+    } else {
+      _moduleFactories[0] = factory;
+    }
   }
 
   /// 直接注册模组实例（内部自动包装为工厂，兼容热重载重新调用 onRegister）
@@ -177,11 +257,12 @@ class EraEngine extends EraContext
     notifyListeners();
   }
 
-  /// 开发期无损热重载（由 Flutter `State.reassemble()` 自动调用）：
-  /// 1. 完整保留当前 `state` 与 `scenes` 栈；
-  /// 2. 清空并重新注册全部模组定义（地点/角色模板/物品/商店/指令/事件/剧情/钩子），不重复叠加监听；
-  /// 3. 若当前正处于场景等待输入状态，立即重绘当前场景并刷新按钮路由表，不中断等待输入。
-  void hotReload() {
+  /// 开发期全自动热同步与重绘（由 GameSessionPage 在帧后安全触发或用户按 F5 手动调用）：
+  /// 1. 清空注册表与事件总线，使用最新模组工厂重新 `onRegister`（绝不重复叠加监听）；
+  /// 2. 智能同步最新角色名称/称谓/上限/新增同伴、时段名称与有效地点至运行中 `GameState`；
+  /// 3. 若正停在剧情/指令中途菜单或开启「自动重放」，自动回滚至行动前断点并用最新代码重跑；
+  ///    否则安全重绘当前活跃场景并刷新按钮路由表与整页 UI。
+  HotReloadReport hotReload({bool? autoReplay}) {
     if (_moduleFactories.isNotEmpty) {
       registry.clear();
       eventBus.clear();
@@ -195,19 +276,287 @@ class EraEngine extends EraContext
       }
     }
 
-    // 仅在场景顶层等待输入时重绘当前场景，避免打断正在进行的多步剧情 Menu 或 Pause
+    final sync = _syncLiveStateFromTemplates();
+    final shouldAutoReplay = autoReplay ?? _autoReplayOnHotReload;
+    final isMidActionInput = !_isWaitingSceneInput && isWaitingInput;
+    final canReplayNow =
+        _lastActionCheckpoint != null &&
+        state.characters.isNotEmpty &&
+        scenes.current is! TitleScene;
+
+    late final HotReloadMode mode;
+    if (canReplayNow && (isMidActionInput || shouldAutoReplay)) {
+      mode = HotReloadMode.replayedLastAction;
+      unawaited(replayLastAction());
+    } else if (_isWaitingSceneInput && scenes.current != null) {
+      mode = HotReloadMode.sceneRedrawn;
+      buffer.clear();
+      _activeSnapshot = runner.renderScene(scenes.current!, this);
+    } else {
+      mode = HotReloadMode.definitionsOnly;
+    }
+
+    _hotReloadCount++;
+    final parts = <String>[
+      if (sync.syncedCharacters > 0) '同步 ${sync.syncedCharacters} 位角色',
+      if (sync.addedCharacters > 0) '新增 ${sync.addedCharacters} 位角色',
+      if (sync.locationFallbackApplied) '已修正失效地点',
+      switch (mode) {
+        HotReloadMode.replayedLastAction =>
+          '重放「${_lastActionCheckpoint!.label}」',
+        HotReloadMode.sceneRedrawn => '已重绘当前场景',
+        HotReloadMode.definitionsOnly => '已刷新全部定义',
+      },
+    ];
+
+    final report = HotReloadReport(
+      sequence: _hotReloadCount,
+      timestamp: DateTime.now(),
+      syncedCharacters: sync.syncedCharacters,
+      addedCharacters: sync.addedCharacters,
+      locationFallbackApplied: sync.locationFallbackApplied,
+      mode: mode,
+      summary: parts.join(' · '),
+    );
+    _lastHotReloadReport = report;
+
+    state.touch();
+    notifyListeners();
+    return report;
+  }
+
+  /// 将最新注册的角色/时段/地点模板智能同步至运行中的 `GameState`，保留玩家进度不丢失。
+  _TemplateSyncStats _syncLiveStateFromTemplates() {
+    if (state.characters.isEmpty) {
+      return const _TemplateSyncStats();
+    }
+
+    int syncedCharacters = 0;
+    int addedCharacters = 0;
+    bool locationFallbackApplied = false;
+
+    if (registry.initialState.timeSlotNames.isNotEmpty) {
+      state.timeSlotNames = List<String>.from(registry.initialState.timeSlotNames);
+    }
+
+    final templates = registry.characterTemplates;
+    for (final entry in templates.entries) {
+      final id = entry.key;
+      final tpl = entry.value;
+      final existing = state.characters[id];
+
+      if (existing == null) {
+        state.characters[id] = tpl.clone();
+        addedCharacters++;
+      } else {
+        existing.name = tpl.name;
+        existing.callName = tpl.callName;
+        existing.title = tpl.title;
+        existing.description = tpl.description;
+        existing.locationId = tpl.locationId;
+
+        for (final baseEntry in tpl.bases.entries) {
+          final currentBase = existing.bases[baseEntry.key];
+          if (currentBase == null) {
+            existing.bases[baseEntry.key] = baseEntry.value.clone();
+          } else {
+            currentBase.max = baseEntry.value.max;
+            if (currentBase.current > currentBase.max) {
+              currentBase.current = currentBase.max;
+            } else if (currentBase.current < 0) {
+              currentBase.current = 0;
+            }
+          }
+        }
+
+        for (final ablEntry in tpl.abilities.entries) {
+          existing.abilities.putIfAbsent(ablEntry.key, () => ablEntry.value);
+        }
+
+        for (final talentEntry in tpl.talents.entries) {
+          existing.talents.putIfAbsent(talentEntry.key, () => talentEntry.value);
+        }
+
+        syncedCharacters++;
+      }
+    }
+
+    // 若开发者重命名了 masterId（例如从 hero 改为 shunfei），自动平滑迁移并清理孤立旧主键
+    final configuredMasterId = registry.initialState.masterId;
+    if (!templates.containsKey(state.masterId) &&
+        templates.containsKey(configuredMasterId)) {
+      state.characters.remove(state.masterId);
+      state.masterId = configuredMasterId;
+    }
+
+    // 若旧 targetId 已被移除或重命名，自动回落至配置目标或第一位同伴
+    if (state.targetId != null && !templates.containsKey(state.targetId)) {
+      state.characters.remove(state.targetId);
+      final configuredTargetId = registry.initialState.targetId;
+      if (configuredTargetId != null &&
+          state.characters.containsKey(configuredTargetId)) {
+        state.targetId = configuredTargetId;
+      } else {
+        state.targetId =
+            state.companions.isNotEmpty ? state.companions.first.id : null;
+      }
+    }
+
+    // 若当前所在地点 ID 已被修改或移除，安全回落至有效初始地点
+    if (registry.locations.isNotEmpty &&
+        !registry.locations.containsKey(state.currentLocationId)) {
+      final fallbackLoc =
+          registry.locations.containsKey(registry.initialState.startLocationId)
+              ? registry.initialState.startLocationId
+              : registry.locations.keys.first;
+      state.currentLocationId = fallbackLoc;
+      locationFallbackApplied = true;
+    }
+
+    return _TemplateSyncStats(
+      syncedCharacters: syncedCharacters,
+      addedCharacters: addedCharacters,
+      locationFallbackApplied: locationFallbackApplied,
+    );
+  }
+
+  /// 获取当前场景的底部快捷栏按钮（直接由最近一次 EraScene 渲染自动收集）
+  List<QuickActionItem> getCurrentQuickActions() => _activeSnapshot.quickActions;
+
+  /// 立即重绘当前活跃场景（供数值速调面板或状态变更后同步刷新控制台进度条与可用按钮）
+  void refreshCurrentScene() {
     final activeScene = scenes.current;
     if (_isWaitingSceneInput && activeScene != null) {
       buffer.clear();
       _activeSnapshot = runner.renderScene(activeScene, this);
     }
-
     state.touch();
     notifyListeners();
   }
 
-  /// 获取当前场景的底部快捷栏按钮（直接由最近一次 EraScene 渲染自动收集）
-  List<QuickActionItem> getCurrentQuickActions() => _activeSnapshot.quickActions;
+  // ===========================================================================
+  // 开发者调试与断点热重放能力（供 kDebugMode 工具栏与单元测试调用）
+  // ===========================================================================
+
+  /// 回滚至最近一次指令或剧情执行前的内存断点，并用最新代码重新执行。
+  Future<bool> replayLastAction() async {
+    final cp = _lastActionCheckpoint;
+    if (cp == null) return false;
+
+    _cancelPendingInput();
+    final gen = ++_sessionGeneration;
+
+    state.loadFromJson(cp.preStateJson);
+    _syncLiveStateFromTemplates();
+    state.touch();
+    buffer.clear();
+    await scenes.resetTo(MainHubScene(), this);
+
+    unawaited(_runLoopWithAction(gen, cp));
+    return true;
+  }
+
+  /// 开发者调试：无视前置条件与一次性限制，立即拉起指定剧情。
+  Future<bool> debugTriggerStory(String storyId) async {
+    final story = registry.getStory(storyId);
+    if (story == null) return false;
+
+    _cancelPendingInput();
+    final gen = ++_sessionGeneration;
+
+    if (state.characters.isEmpty) {
+      await _initializeNewGameState();
+    }
+    final cp = ActionCheckpoint(
+      kind: ActionCheckpointKind.story,
+      targetId: story.id,
+      label: story.title.isNotEmpty ? story.title : story.id,
+      preStateJson: state.toJson(),
+      capturedAt: DateTime.now(),
+    );
+    _lastActionCheckpoint = cp;
+
+    buffer.clear();
+    await scenes.resetTo(MainHubScene(), this);
+    unawaited(_runLoopWithAction(gen, cp));
+    notifyListeners();
+    return true;
+  }
+
+  /// 开发者调试：直接试跑任意已注册指令（默认忽略地点与体力限制）。
+  Future<bool> debugExecuteCommand(
+    int commandId, {
+    bool ignoreAvailability = true,
+  }) async {
+    final command = registry.getCommand(commandId);
+    if (command == null) return false;
+
+    _cancelPendingInput();
+    final gen = ++_sessionGeneration;
+
+    if (state.characters.isEmpty) {
+      await _initializeNewGameState();
+    }
+    if (!ignoreAvailability && !command.isAvailable(this)) {
+      return false;
+    }
+
+    final cp = ActionCheckpoint(
+      kind: ActionCheckpointKind.command,
+      targetId: '${command.id}',
+      label: command.name,
+      preStateJson: state.toJson(),
+      capturedAt: DateTime.now(),
+    );
+    _lastActionCheckpoint = cp;
+
+    buffer.clear();
+    await scenes.resetTo(MainHubScene(), this);
+    unawaited(_runLoopWithAction(gen, cp));
+    notifyListeners();
+    return true;
+  }
+
+  /// 开发者调试：瞬移至任意已注册地点并触发该地点的到达事件。
+  Future<bool> debugTeleport(String locationId) async {
+    if (!registry.locations.containsKey(locationId)) return false;
+
+    _cancelPendingInput();
+    final gen = ++_sessionGeneration;
+
+    if (state.characters.isEmpty) {
+      await _initializeNewGameState();
+    }
+
+    buffer.clear();
+    await scenes.resetTo(MainHubScene(), this);
+    unawaited(
+      _runLoop(
+        gen,
+        initialTask: () async {
+          buffer.printCallout(
+            '已瞬移至【${locationNameOf(locationId)}】。',
+            title: '调试跳转',
+            tone: CalloutTone.info,
+          );
+          state.setLocation(locationId);
+          await _emitLifecycle(
+            EngineLifecycleEvent.onLocationChanged,
+            metadata: <String, dynamic>{'from': 'debug', 'to': locationId},
+          );
+        },
+      ),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  /// 开发者调试：清空一次性事件触发记录与冷却，方便反复重测触发事件。
+  void debugClearTriggeredEvents() {
+    state.triggeredEvents.clear();
+    state.eventCooldowns.clear();
+    refreshCurrentScene();
+  }
 
   // ===========================================================================
   // 会话生命周期（安全隔离重启与读档）
@@ -215,6 +564,7 @@ class EraEngine extends EraContext
 
   Future<void> start({bool skipTitle = false}) async {
     _cancelPendingInput();
+    _lastActionCheckpoint = null;
     final gen = ++_sessionGeneration;
 
     if (skipTitle) {
@@ -225,7 +575,7 @@ class EraEngine extends EraContext
       await scenes.resetTo(TitleScene(), this);
     }
 
-    _runLoop(gen);
+    unawaited(_runLoop(gen));
   }
 
   /// 直接从指定存档槽位启动（供游戏库主页「继续自动存档」一键直达；若槽位不存在则回退标题页）
@@ -239,6 +589,7 @@ class EraEngine extends EraContext
   @override
   Future<void> startNewGame() async {
     _cancelPendingInput();
+    _lastActionCheckpoint = null;
     final gen = ++_sessionGeneration;
     buffer.clear();
     await _initializeNewGameState();
@@ -251,7 +602,7 @@ class EraEngine extends EraContext
     await scenes.resetTo(MainHubScene(), this);
     await _emitLifecycle(EngineLifecycleEvent.onGameStart);
     await saveManager.autoSave(state: state, locationName: locationName);
-    _runLoop(gen);
+    unawaited(_runLoop(gen));
   }
 
   @override
@@ -264,8 +615,10 @@ class EraEngine extends EraContext
 
   Future<void> loadFromRecord(SaveRecord record) async {
     _cancelPendingInput();
+    _lastActionCheckpoint = null;
     final gen = ++_sessionGeneration;
     state.loadFromJson(record.stateJson);
+    _syncLiveStateFromTemplates();
     buffer.clear();
     buffer.printCallout(
       '已成功读取存档：${record.meta.title}',
@@ -274,7 +627,7 @@ class EraEngine extends EraContext
     );
     await scenes.resetTo(MainHubScene(), this);
     await _emitLifecycle(EngineLifecycleEvent.onGameLoaded);
-    _runLoop(gen);
+    unawaited(_runLoop(gen));
   }
 
   Future<void> _initializeNewGameState() async {
@@ -294,11 +647,56 @@ class EraEngine extends EraContext
     state.touch();
   }
 
-  Future<void> _runLoop(int generation) async {
+  Future<void> _runLoopWithAction(int generation, ActionCheckpoint cp) {
+    return _runLoop(
+      generation,
+      initialTask: () async {
+        _suppressCheckpointCapture = true;
+        try {
+          if (cp.kind == ActionCheckpointKind.command) {
+            final cmdId = int.tryParse(cp.targetId);
+            final cmd = cmdId != null ? registry.getCommand(cmdId) : null;
+            if (cmd != null) {
+              await executeCommand(cmd);
+            } else {
+              buffer.printCallout(
+                '指令 [${cp.targetId}] 在最新代码中已移除或改号。',
+                title: '热重放提示',
+                tone: CalloutTone.warning,
+              );
+            }
+          } else {
+            final story = registry.getStory(cp.targetId);
+            if (story != null) {
+              await runner.runStory(story, this);
+            } else {
+              buffer.printCallout(
+                '剧情「${cp.targetId}」在最新代码中已移除或改名。',
+                title: '热重放提示',
+                tone: CalloutTone.warning,
+              );
+            }
+          }
+        } finally {
+          _suppressCheckpointCapture = false;
+        }
+      },
+    );
+  }
+
+  Future<void> _runLoop(
+    int generation, {
+    Future<void> Function()? initialTask,
+  }) async {
     _isRunning = true;
     notifyListeners();
 
     try {
+      if (initialTask != null) {
+        await initialTask();
+        if (_sessionGeneration != generation) return;
+      }
+
       while (_sessionGeneration == generation && !scenes.isEmpty) {
         final activeScene = scenes.current!;
         _activeSnapshot = runner.renderScene(activeScene, this);
@@ -331,7 +729,7 @@ class EraEngine extends EraContext
         }
       }
     } on _SessionCancelledException {
-      // 会话被安全终止（重启或读档），静默退出旧循环
+      // 会话被安全终止（重启、读档或热重放），静默退出旧循环
     } finally {
       if (_sessionGeneration == generation) {
         _isRunning = false;
@@ -357,6 +755,18 @@ class EraEngine extends EraContext
   Future<void> runNode(EraNode node) => runner.runNode(node, this);
 
   @override
+  void onBeforeRunStory(EraStory story) {
+    if (_suppressCheckpointCapture || _isExecutingCommand) return;
+    _lastActionCheckpoint = ActionCheckpoint(
+      kind: ActionCheckpointKind.story,
+      targetId: story.id,
+      label: story.title.isNotEmpty ? story.title : story.id,
+      preStateJson: state.toJson(),
+      capturedAt: DateTime.now(),
+    );
+  }
+
+  @override
   Future<void> executeCommandById(int commandId) async {
     final command = registry.getCommand(commandId);
     if (command == null) {
@@ -371,29 +781,50 @@ class EraEngine extends EraContext
   }
 
   Future<void> executeCommand(EraCommand command) async {
-    buffer.clear();
-    buffer.printHeader(
-      '执行行动 · ${command.name}',
-      subtitle: command.category,
-      color: EngineColor.accent,
-    );
+    if (!_suppressCheckpointCapture) {
+      _lastActionCheckpoint = ActionCheckpoint(
+        kind: ActionCheckpointKind.command,
+        targetId: '${command.id}',
+        label: command.name,
+        preStateJson: state.toJson(),
+        capturedAt: DateTime.now(),
+      );
+    }
 
-    await _emitLifecycle(
-      EngineLifecycleEvent.onBeforeCommand,
-      metadata: <String, dynamic>{'commandId': command.id, 'commandName': command.name},
-    );
+    _isExecutingCommand = true;
+    try {
+      buffer.clear();
+      buffer.printHeader(
+        '执行行动 · ${command.name}',
+        subtitle: command.category,
+        color: EngineColor.accent,
+      );
 
-    await runner.runNode(command.body(this), this);
-    state.incrementTurn();
+      await _emitLifecycle(
+        EngineLifecycleEvent.onBeforeCommand,
+        metadata: <String, dynamic>{
+          'commandId': command.id,
+          'commandName': command.name,
+        },
+      );
 
-    await _emitLifecycle(
-      EngineLifecycleEvent.onAfterCommand,
-      metadata: <String, dynamic>{'commandId': command.id, 'commandName': command.name},
-    );
+      await runner.runNode(command.body(this), this);
+      state.incrementTurn();
 
-    await saveManager.autoSave(state: state, locationName: locationName);
-    buffer.lineBreak();
-    notifyListeners();
+      await _emitLifecycle(
+        EngineLifecycleEvent.onAfterCommand,
+        metadata: <String, dynamic>{
+          'commandId': command.id,
+          'commandName': command.name,
+        },
+      );
+
+      await saveManager.autoSave(state: state, locationName: locationName);
+      buffer.lineBreak();
+      notifyListeners();
+    } finally {
+      _isExecutingCommand = false;
+    }
   }
 
   @override
@@ -422,7 +853,8 @@ class EraEngine extends EraContext
 
   /// 供侧边栏快捷切换当前互动目标
   void switchTarget(String characterId) {
-    if (!state.characters.containsKey(characterId) || characterId == state.masterId) {
+    if (!state.characters.containsKey(characterId) ||
+        characterId == state.masterId) {
       return;
     }
     state.setTarget(characterId);
@@ -498,7 +930,11 @@ class EraEngine extends EraContext
     final dayChanged = state.advanceTime(slots);
     await _emitLifecycle(
       EngineLifecycleEvent.onTimeAdvanced,
-      metadata: <String, dynamic>{'slots': slots, 'day': state.day, 'timeSlot': state.timeSlot},
+      metadata: <String, dynamic>{
+        'slots': slots,
+        'day': state.day,
+        'timeSlot': state.timeSlot,
+      },
     );
     if (dayChanged) {
       await _emitLifecycle(
@@ -543,4 +979,16 @@ class EraEngine extends EraContext
     state.disposeObservable();
     disposeObservable();
   }
+}
+
+class _TemplateSyncStats {
+  final int syncedCharacters;
+  final int addedCharacters;
+  final bool locationFallbackApplied;
+
+  const _TemplateSyncStats({
+    this.syncedCharacters = 0,
+    this.addedCharacters = 0,
+    this.locationFallbackApplied = false,
+  });
 }

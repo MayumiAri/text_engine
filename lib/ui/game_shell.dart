@@ -1,23 +1,29 @@
+import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/engine.dart';
 import 'console_view.dart';
+import 'dev_debug_toolbar.dart';
 import 'save_load_dialog.dart';
 import 'status_sidebar.dart';
 import 'theme.dart';
 
 /// 现代文字游戏响应式工作台外壳：
-/// 单行三段式顶栏 + 中央富文本终端控制台 + 右侧固定/抽屉状态栏。
+/// 单行三段式顶栏 + 可折叠开发调试条（仅 kDebugMode） + 中央富文本终端控制台 + 右侧固定/抽屉状态栏。
 class GameShell extends StatefulWidget {
   final EraEngine engine;
   final VoidCallback? onExitToLibrary;
+  final VoidCallback? onManualHotReload;
 
   const GameShell({
     super.key,
     required this.engine,
     this.onExitToLibrary,
+    this.onManualHotReload,
   });
 
   @override
@@ -26,6 +32,7 @@ class GameShell extends StatefulWidget {
 
 class _GameShellState extends State<GameShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _showDevToolbar = kDebugMode;
 
   @override
   void initState() {
@@ -54,9 +61,17 @@ class _GameShellState extends State<GameShell> {
     SaveLoadDialog.show(context, widget.engine);
   }
 
+  void _handleManualHotReload() {
+    if (widget.onManualHotReload != null) {
+      widget.onManualHotReload!();
+    } else {
+      widget.engine.hotReload();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
+    final content = LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 900;
         final state = widget.engine.state;
@@ -153,6 +168,20 @@ class _GameShellState extends State<GameShell> {
                           onPressed: () => widget.engine.start(skipTitle: false),
                           child: const Text('标题', style: TextStyle(fontSize: 13)),
                         ),
+                        if (kDebugMode) ...[
+                          const SizedBox(width: 2),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: _showDevToolbar
+                                  ? ConsolePalette.accent
+                                  : ConsolePalette.textMuted,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            onPressed: () =>
+                                setState(() => _showDevToolbar = !_showDevToolbar),
+                            child: const Text('调试', style: TextStyle(fontSize: 13)),
+                          ),
+                        ],
                         const SizedBox(width: 4),
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
@@ -186,14 +215,40 @@ class _GameShellState extends State<GameShell> {
               ),
             ),
           ),
-          body: Row(
+          body: Column(
             children: [
-              Expanded(child: ConsoleView(engine: widget.engine)),
-              if (isWide) StatusSidebar(engine: widget.engine),
+              if (kDebugMode && _showDevToolbar)
+                DevDebugToolbar(
+                  engine: widget.engine,
+                  onManualHotReload: _handleManualHotReload,
+                ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(child: ConsoleView(engine: widget.engine)),
+                    if (isWide) StatusSidebar(engine: widget.engine),
+                  ],
+                ),
+              ),
             ],
           ),
         );
       },
+    );
+
+    if (!kDebugMode) return content;
+
+    // 桌面端开发期全局快捷键：F5 手动热刷新，F6 断点重放上一步
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.f5): _handleManualHotReload,
+        const SingleActivator(LogicalKeyboardKey.f6): () =>
+            unawaited(widget.engine.replayLastAction()),
+      },
+      child: Focus(
+        autofocus: true,
+        child: content,
+      ),
     );
   }
 }

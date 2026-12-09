@@ -27,14 +27,18 @@ class _SequenceRandom implements Random {
   double nextDouble() => 0.5;
 }
 
-/// 模拟开发期代码变更的测试模组（用于验证无损热重载）
+/// 模拟开发期代码持续变更的测试模组（用于验证全自动热同步、断点重放与动态商店）
 class _HotReloadProbeModule extends EraModule {
   final int revision;
+  final bool addExtraCompanion;
+  final int shopPrice;
   final void Function() onAfterCommandFired;
 
   _HotReloadProbeModule({
     required this.revision,
     required this.onAfterCommandFired,
+    this.addExtraCompanion = false,
+    this.shopPrice = 50,
   });
 
   @override
@@ -58,19 +62,74 @@ class _HotReloadProbeModule extends EraModule {
       money: 100,
       startLocationId: 'base',
       masterId: 'hero',
+      targetId: 'ally',
+      timeSlotNames: <String>['早', '中', '晚'],
     );
     reg.registerLocation(
-      const LocationDefinition(id: 'base', name: '测试营地'),
+      LocationDefinition(
+        id: 'base',
+        name: '测试营地_v$revision',
+        description: '营地描述_v$revision',
+      ),
     );
     reg.registerCharacter(
       Character(
         id: 'hero',
-        name: '测试员',
+        name: '测试员_v$revision',
+        title: '头衔_v$revision',
         bases: <String, CharacterBase>{
-          '体力': CharacterBase(current: 500, max: 500),
+          '体力': CharacterBase(current: 500, max: 500 + revision * 100),
+        },
+        abilities: <String, int>{
+          '探索': 2,
+          if (revision >= 2) '洞察': 4,
+        },
+        talents: <String, dynamic>{
+          if (revision >= 2) '热同步特质': true,
         },
       ),
     );
+    reg.registerCharacter(
+      Character(
+        id: 'ally',
+        name: '搭档_v$revision',
+        bases: <String, CharacterBase>{
+          '好感度': CharacterBase(current: 10, max: 200),
+        },
+      ),
+    );
+    if (addExtraCompanion) {
+      reg.registerCharacter(
+        Character(
+          id: 'new_npc',
+          name: '热重载新角色',
+          bases: <String, CharacterBase>{
+            '好感度': CharacterBase(current: 5, max: 100),
+          },
+        ),
+      );
+    }
+
+    reg.registerItem(
+      ItemDefinition(
+        id: 'potion',
+        name: '测试药水_v$revision',
+        description: '恢复体力',
+        type: ItemType.consumable,
+        price: shopPrice,
+      ),
+    );
+    reg.registerShop(
+      ShopDefinition(
+        id: 'probe_shop',
+        name: '补给站_v$revision',
+        locationId: 'base',
+        entries: const <ShopItemEntry>[
+          ShopItemEntry(itemId: 'potion'),
+        ],
+      ),
+    );
+
     reg.registerCommand(
       EraCommand(
         id: 1,
@@ -80,6 +139,32 @@ class _HotReloadProbeModule extends EraModule {
           Mutate((tx) => tx.money(revision * 50)),
           Narrate('执行了修订版 $revision 的逻辑'),
         ]),
+      ),
+    );
+    reg.registerCommand(
+      EraCommand(
+        id: 2,
+        name: '菜单行动_rev$revision',
+        category: '测试',
+        body: (_) => Menu(
+          title: '请选择分支_rev$revision',
+          options: <MenuOption>[
+            MenuOption(
+              label: '分支甲_rev$revision',
+              next: Narrate('选了甲_rev$revision'),
+            ),
+          ],
+        ),
+      ),
+    );
+    reg.registerStory(
+      EraStory(
+        id: 'probe_story',
+        title: '调试直达剧情',
+        startNodeId: 's1',
+        nodes: <String, EraNodeBuilder>{
+          's1': (_) => Narrate('直达剧情内容_v$revision'),
+        },
       ),
     );
     engine.eventBus.on(EngineLifecycleEvent.onAfterCommand, (ctx, meta) {
@@ -316,15 +401,17 @@ void main() {
     });
   });
 
-  group('Hot Reload, SharedPreferences Persistence & Modular Game Catalog', () {
-    test('hotReload preserves live state and scene, updates definitions, and avoids duplicate hooks', () async {
+  group('Hot Reload Live Sync, Checkpoint Hot-Replay & Dev Tools', () {
+    test('hotReload syncs edited character metadata, max bases, abilities, talents, and new companions while preserving progress', () async {
       int currentRevision = 1;
+      bool addCompanion = false;
       int hookFiredCount = 0;
 
       final engine = EraEngine();
       engine.registerModuleFactory(
         () => _HotReloadProbeModule(
           revision: currentRevision,
+          addExtraCompanion: addCompanion,
           onAfterCommandFired: () => hookFiredCount++,
         ),
       );
@@ -333,27 +420,146 @@ void main() {
 
       engine.state.addMoney(333);
       engine.state.day = 5;
+      engine.state.master.getBase('体力').modify(-150); // 500 -> 350
+      expect(engine.master.name, equals('测试员_v1'));
+      expect(engine.master.getBase('体力').max, equals(600));
       expect(engine.buffer.toPlainText(), contains('测试行动_rev1'));
 
-      // 模拟两次热重载，更新模组修订版本到 v2、v3
+      // 模拟热重载：改角色名/头衔/体力上限/新增能力特质/新增同伴
       currentRevision = 2;
-      engine.hotReload();
-      currentRevision = 3;
-      engine.hotReload();
+      addCompanion = true;
+      final report = engine.hotReload();
 
-      // 当前进度与场景必须 100% 无损保留
+      expect(report.sequence, equals(1));
+      expect(report.syncedCharacters, equals(2));
+      expect(report.addedCharacters, equals(1));
+      expect(report.mode, equals(HotReloadMode.sceneRedrawn));
+
+      // 玩家进度完整保留，且模板修改即时同步进运行态
       expect(engine.money, equals(433));
       expect(engine.day, equals(5));
-      expect(engine.currentScene, isA<MainHubScene>());
-      // 场景重绘后应立即呈现最新指令名称
-      expect(engine.buffer.toPlainText(), contains('测试行动_rev3'));
-      expect(engine.registry.getCommand(1)?.name, equals('测试行动_rev3'));
+      expect(engine.master.name, equals('测试员_v2'));
+      expect(engine.master.title, equals('头衔_v2'));
+      expect(engine.master.getBase('体力').current, equals(350));
+      expect(engine.master.getBase('体力').max, equals(700));
+      expect(engine.master.getAbl('洞察'), equals(4));
+      expect(engine.master.hasTalent('热同步特质'), isTrue);
+      expect(engine.state.characters['new_npc']?.name, equals('热重载新角色'));
+      expect(engine.locationName, equals('测试营地_v2'));
+      expect(engine.buffer.toPlainText(), contains('测试行动_rev2'));
 
-      // 执行热重载后的指令，应走 rev3 新逻辑（+150），且钩子仅触发 1 次（未重复叠加）
+      // 再热重载一次，验证事件总线钩子不重复叠加
+      currentRevision = 3;
+      engine.hotReload();
       engine.sendInput(1);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.money, equals(433 + 150));
       expect(hookFiredCount, equals(1));
+
+      engine.dispose();
+    });
+
+    test('replayLastAction rolls back pre-action checkpoint and re-runs updated command code without state drift', () async {
+      int currentRevision = 1;
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _HotReloadProbeModule(
+          revision: currentRevision,
+          onAfterCommandFired: () {},
+        ),
+      );
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 执行 rev1 的行动 [1]：资金 100 -> 150，turnCount 0 -> 1
+      engine.sendInput(1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.money, equals(150));
+      expect(engine.turnCount, equals(1));
+      expect(engine.canReplayLastAction, isTrue);
+
+      // 改代码到 rev4 (+200 资金) 并开启自动重放后触发 hotReload
+      currentRevision = 4;
+      engine.autoReplayOnHotReload = true;
+      final report = engine.hotReload();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(report.mode, equals(HotReloadMode.replayedLastAction));
+      // 应回滚到执行前的 100 再加 200 = 300（而不是 150 + 200 = 350），且回合数仍为 1
+      expect(engine.money, equals(300));
+      expect(engine.turnCount, equals(1));
+      expect(engine.buffer.toPlainText(), contains('执行了修订版 4 的逻辑'));
+
+      engine.dispose();
+    });
+
+    test('mid-Menu hotReload cancels stale menu wait and automatically re-renders updated menu options', () async {
+      int currentRevision = 1;
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _HotReloadProbeModule(
+          revision: currentRevision,
+          onAfterCommandFired: () {},
+        ),
+      );
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 执行带 Menu 的指令 [2]，停留在菜单等待输入
+      engine.sendInput(2);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.isWaitingInput, isTrue);
+      expect(engine.buffer.toPlainText(), contains('分支甲_rev1'));
+
+      // 即使未开启 autoReplay，停留在菜单中热重载也应自动重跑最新菜单
+      currentRevision = 2;
+      final report = engine.hotReload();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(report.mode, equals(HotReloadMode.replayedLastAction));
+      expect(engine.isWaitingInput, isTrue);
+      expect(engine.buffer.toPlainText(), contains('分支甲_rev2'));
+
+      // 选择新菜单选项 0 应正常完成
+      engine.sendInput(0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.buffer.toPlainText(), contains('选了甲_rev2'));
+
+      engine.dispose();
+    });
+
+    test('ShopScene dynamically reflects hot-reloaded prices and debug helpers trigger stories/teleport cleanly', () async {
+      int currentRevision = 1;
+      int currentPrice = 50;
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _HotReloadProbeModule(
+          revision: currentRevision,
+          shopPrice: currentPrice,
+          onAfterCommandFired: () {},
+        ),
+      );
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 进入商店场景 [902]
+      engine.sendInput(902);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.currentScene, isA<ShopScene>());
+      expect(engine.buffer.toPlainText(), contains('测试药水_v1 (\$50)'));
+
+      // 修改商店物品与价格后热重载，ShopScene 应实时刷新最新商品与价格
+      currentRevision = 2;
+      currentPrice = 88;
+      engine.hotReload();
+      expect(engine.buffer.toPlainText(), contains('补给站_v2'));
+      expect(engine.buffer.toPlainText(), contains('测试药水_v2 (\$88)'));
+
+      // 测试开发者直达剧情
+      final ok = await engine.debugTriggerStory('probe_story');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ok, isTrue);
+      expect(engine.buffer.toPlainText(), contains('直达剧情内容_v2'));
 
       engine.dispose();
     });
@@ -404,8 +610,12 @@ void main() {
       expect(await prefs.getLastPlayedGameId(), isNull);
     });
 
-    test('installedGames manifest registers both showcase games and StarterTemplateModule runs cleanly', () async {
-      expect(installedGames.map((g) => g.id), containsAll(<String>['starport_chronicle', 'starter_template']));
+    test('installedGames dynamic getter exposes all registered modules and StarterTemplateModule runs cleanly', () async {
+      expect(
+        installedGames.map((g) => g.id),
+        containsAll(<String>['starport_chronicle', 'starter_template', 'feiba_fenqian']),
+      );
+      expect(findInstalledGame('starport_chronicle')?.title, equals('星港纪事'));
 
       final engine = EraEngine(rng: _SequenceRandom(<int>[16]));
       engine.registerModuleFactory(starterTemplateGame.createModule);

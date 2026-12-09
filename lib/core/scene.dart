@@ -340,22 +340,26 @@ class TravelScene extends EraScene {
   }
 }
 
-/// 4. 商店交易子场景（自带局部 UI 状态 `_sellMode`，类似轻量 StatefulWidget）
+/// 4. 商店交易子场景（自带局部 UI 状态 `_sellMode`，按 `shopId` 动态读取最新商店定义以支持热重载）
 class ShopScene extends EraScene {
-  final ShopDefinition shop;
+  final String shopId;
+  final ShopDefinition _fallbackShop;
   bool _sellMode = false;
 
-  ShopScene(this.shop);
+  ShopScene(ShopDefinition shop)
+      : shopId = shop.id,
+        _fallbackShop = shop;
 
   @override
-  String get id => 'shop_${shop.id}';
+  String get id => 'shop_$shopId';
 
   @override
-  String get title => shop.name;
+  String get title => _fallbackShop.name;
 
   @override
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
+    final shop = services.registry.getShop(shopId) ?? _fallbackShop;
     final entries = services.shopService.getVisibleEntries(shop, ctx);
     final sellableIds = ctx.state.inventory.keys.where((id) {
       final item = services.registry.getItem(id);

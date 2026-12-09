@@ -31,7 +31,6 @@ class EraGameApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final targetGame = initialGame;
-    final catalog = games ?? installedGames;
 
     return MaterialApp(
       title: targetGame != null ? targetGame.title : 'ERA 游戏库 · 声明式文字游戏引擎',
@@ -44,7 +43,8 @@ class EraGameApp extends StatelessWidget {
               launcherPrefs: launcherPrefs,
             )
           : GameLibraryPage(
-              games: catalog,
+              games: games,
+              gamesProvider: games == null ? () => installedGames : null,
               storageBuilder: storageBuilder,
               launcherPrefs: launcherPrefs,
             ),

@@ -10,13 +10,15 @@ import 'theme.dart';
 
 /// 独立游戏库主页：展示所有已装配的模块化游戏、跨端持久化存档摘要，并支持一键进入或续玩自动存档。
 class GameLibraryPage extends StatefulWidget {
-  final List<GameEntry> games;
+  final List<GameEntry>? games;
+  final List<GameEntry> Function()? gamesProvider;
   final SaveStorage Function(String gameId)? storageBuilder;
   final LauncherPreferences? launcherPrefs;
 
   const GameLibraryPage({
     super.key,
-    required this.games,
+    this.games,
+    this.gamesProvider,
     this.storageBuilder,
     this.launcherPrefs,
   });
@@ -29,6 +31,9 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
   Map<String, GameSaveOverview> _overviews = <String, GameSaveOverview>{};
   String? _lastPlayedGameId;
   bool _loading = true;
+
+  List<GameEntry> get _activeGames =>
+      widget.gamesProvider?.call() ?? widget.games ?? const <GameEntry>[];
 
   LauncherPreferences get _prefs =>
       widget.launcherPrefs ?? const LauncherPreferences();
@@ -46,7 +51,11 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
   @override
   void reassemble() {
     super.reassemble();
-    unawaited(_loadOverviews());
+    // 帧后刷新：确保先读到热重载后的最新 installedGames 列表，再安全 setState 重绘卡片与存档摘要
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_loadOverviews());
+    });
   }
 
   Future<void> _loadOverviews() async {
@@ -54,8 +63,9 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
       setState(() => _loading = true);
     }
 
+    final currentGames = _activeGames;
     final nextOverviews = <String, GameSaveOverview>{};
-    for (final game in widget.games) {
+    for (final game in currentGames) {
       nextOverviews[game.id] = await GameSaveOverview.loadForGame(
         _storageFor(game.id),
       );
@@ -87,7 +97,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
 
   GameEntry? get _lastPlayedEntry {
     if (_lastPlayedGameId == null) return null;
-    for (final g in widget.games) {
+    for (final g in _activeGames) {
       if (g.id == _lastPlayedGameId) return g;
     }
     return null;
@@ -135,7 +145,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                 const SizedBox(width: 24),
                 Expanded(
                   child: Text(
-                    '${widget.games.length} 款已装配模块 · 本地持久化存档',
+                    '${_activeGames.length} 款已装配模块 · 本地持久化存档',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -218,7 +228,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                     const SizedBox(height: 16),
 
                     // 模块化游戏卡片列表
-                    if (widget.games.isEmpty)
+                    if (_activeGames.isEmpty)
                       _buildEmptyState()
                     else
                       LayoutBuilder(
@@ -233,7 +243,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                             spacing: spacing,
                             runSpacing: spacing,
                             children: [
-                              for (final entry in widget.games)
+                              for (final entry in _activeGames)
                                 SizedBox(
                                   width: cardWidth,
                                   child: _buildGameCard(
