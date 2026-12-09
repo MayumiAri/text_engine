@@ -1,53 +1,73 @@
 # ERA 纯 Dart 声明式文字游戏引擎 (`text_engine`)
 
-基于 Flutter / Dart 3 构建的**全声明式、类函数式** ERA 风格文字游戏引擎。引擎彻底抛弃了繁琐的 JSON 内容配置与双轨解析层，整个核心统一为类似 Flutter Widget 树的不可变 `EraNode` + `build(EraContext ctx)` 模型，仅在存档快照处保留 JSON 序列化。
+基于 Flutter / Dart 3 构建的**全声明式、类函数式** ERA 风格文字游戏引擎。引擎面向“散装手写 Dart 代码、整体打包分发（单款游戏或游戏合集）”的开发工作流，彻底抛弃繁琐的 JSON 内容脚本层，统一采用类似 Flutter Widget 树的不可变 `EraNode` + `build(EraContext ctx)` 模型，仅在存档快照与导入导出处使用 JSON。
 
-## 核心架构特性
+## 核心能力
 
-- **Flutter 风格 `EraNode` 声明式组件树**：
-  - 使用 `Sequence`、`Narrate`、`Say`、`Heading`、`Meter`、`Notice`、`Mutate`、`CheckNode`、`Menu`、`ActionButton` 与原生 Dart 集合 `if` / `for`、`switch` 表达式编写全部游戏内容。
-  - 继承 `StatelessEraNode`（对应 `StatelessWidget`）抽离可复用叙事/状态组件；使用 `NodeBuilder`（对应 `Builder`）在执行时惰性读取最新状态。
-- **全场景同构（`EraScene` 自动按钮路由）**：
-  - 包括标题页、主场景、区域移动、商店、背包、角色档案在内的所有内置场景与自定义场景（如「星港情报板」）全部只需实现 `EraNode build(EraContext ctx)`。
-  - 引擎自动为树中所有 `ActionButton` 分配稳定编号、绑定闭包回调并同步生成底部快捷栏，同时完美兼容键盘数字输入。
-- **纯 Dart 零 UI 依赖内核 (`lib/core/`)**：完整涵盖栈式场景状态机、掷骰属性检定（含装备与特质修正）、物品/装备/差异化赠礼与商店交易、生命周期事件总线与条件事件调度、多槽位存档及 JSON 文本导入导出。
-- **现代暗色双栏控制台 (`lib/ui/`)**：富文本终端流、分类快捷指令栏、命令行输入框、响应式侧边角色状态/目标切换/背包栏，以及多槽位存档导入导出弹窗。
+- **Flutter 风格 `EraNode` 声明式树**：
+  - 使用 `Sequence`、`Narrate`、`Say`、`Heading`、`Meter`、`Notice`、`Mutate`、`CheckNode`、`Menu`、`ActionButton` 与原生 Dart `if` / `for`、`switch` 表达式编写全部剧情与玩法。
+  - 继承 `StatelessEraNode` 抽离可复用叙事组件；继承 `EraScene` 实现自定义页面，引擎自动为 `ActionButton` 分配编号、绑定闭包并生成底部快捷栏。
+- **开发期无损热重载（Hot Reload）**：
+  - `GameSessionPage` 覆写 Flutter `State.reassemble()` 并调用 `EraEngine.hotReload()`。
+  - 修改游戏文案、指令逻辑、场景布局或事件条件后，按 Flutter 热重载键 `r` 即可**保留当前角色数值、天数、背包与所在场景**，实时重载全部模组定义并重绘当前场景（且不会重复叠加事件监听）。
+- **真正跨端的数据持久化（`shared_preferences`）**：
+  - `lib/storage/prefs_save_storage.dart` 提供按 `gameId` 命名空间彻底隔离的 `SharedPreferencesSaveStorage`，覆盖 Android / iOS / macOS / Windows / Linux / Web，自动存档、手动存档槽位与 JSON 导入导出均持久落盘。
+- **模块化游戏库主页与合集部署 (`lib/games/`)**：
+  - 内置专门的 `GameLibraryPage` 游戏库主页，展示全部已装配模块、本地持久化存档摘要与「继续上次旅程」一键续玩。
+  - 默认内置两款独立模块：`lib/games/starport_chronicle/`（完整示范《星港纪事》）与 `lib/games/starter_template/`（约百行可运行的极简开发骨架）。
 
-## 声明式开发一览
+## 散装开发：如何新增一款模块化游戏
+
+只需两步即可将新游戏装配进游戏库主页：
+
+1. **新建游戏模块目录**（推荐直接复制 `lib/games/starter_template/`）：
+   在 `lib/games/my_new_game/my_new_game.dart` 中实现 `EraModule` 并导出一个 `GameEntry`：
+
+   ```dart
+   import '../../core/era_core.dart';
+
+   const GameEntry myNewGame = GameEntry(
+     id: 'my_new_game',
+     title: '我的新游戏',
+     subtitle: '一句话简介',
+     description: '详细介绍……',
+     createModule: MyNewGameModule.new,
+   );
+   ```
+
+2. **在 `lib/games/games.dart` 注册一行**：
+
+   ```dart
+   import 'my_new_game/my_new_game.dart';
+   export 'my_new_game/my_new_game.dart';
+
+   final List<GameEntry> installedGames = <GameEntry>[
+     starportChronicleGame,
+     starterTemplateGame,
+     myNewGame, // 新增一行即可自动出现在游戏库主页，并拥有独立持久化存档空间
+   ];
+   ```
+
+### 单款游戏独立分发模式
+
+如果你只想将某一款游戏单独打包发布（不显示游戏库主页），只需修改 `lib/main.dart` 中的一行：
 
 ```dart
-EraCommand(
-  id: 4,
-  name: '勘察星穹遗迹',
-  category: '探索',
-  locationIds: const ['observatory'],
-  available: (ctx) => ctx.base('体力') >= 150,
-  body: (_) => Sequence([
-    Mutate((tx) => tx..hp(-150)..sp(-120)),
-    CheckNode(
-      request: const CheckRequest(
-        label: '遗迹洞察',
-        abilityKey: '洞察',
-        difficulty: 15,
-        talentBonuses: {'敏锐': 2},
-      ),
-      builder: (ctx, res) => switch (res.outcome) {
-        CheckOutcome.criticalSuccess || CheckOutcome.success => Sequence([
-          Mutate((tx) => tx..exp('探索经验', 25)..money(120)),
-          if (!ctx.hasItem('astrolabe_shard'))
-            Mutate((tx) => tx.give('astrolabe_shard')),
-        ]),
-        _ => const Narrate('海雾遮蔽了穹顶刻痕。', color: EngineColor.muted),
-      },
-    ),
-    Mutate((tx) => tx.advanceTime(1)),
-  ]),
-);
+void main() {
+  runApp(const EraGameApp(initialGame: starportChronicleGame));
+}
 ```
 
-## 快速运行与测试
+## 目录结构
 
-在本地安装有 Flutter 3.x（Dart 3.5+）的环境中执行：
+- `lib/core/`：纯 Dart 零 UI 依赖内核（`EraNode`、`EraScene`、`EraEngine`、`CheckSystem`、`InventoryService`、`SaveManager`、`GameEntry`）
+- `lib/storage/`：基于 `shared_preferences` 的跨端持久化存储适配层
+- `lib/games/`：独立游戏模块目录与统一清单入口 `games.dart`
+- `lib/ui/`：游戏库主页（`GameLibraryPage`）、热重载会话宿主（`GameSessionPage`）及现代暗色双栏控制台（`GameShell`）
+
+## 本地运行与测试
+
+在安装有 Flutter 3.x（Dart 3.5+）的环境中执行：
 
 ```bash
 flutter pub get

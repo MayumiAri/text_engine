@@ -12,8 +12,13 @@ import 'theme.dart';
 /// 单行三段式顶栏 + 中央富文本终端控制台 + 右侧固定/抽屉状态栏。
 class GameShell extends StatefulWidget {
   final EraEngine engine;
+  final VoidCallback? onExitToLibrary;
 
-  const GameShell({super.key, required this.engine});
+  const GameShell({
+    super.key,
+    required this.engine,
+    this.onExitToLibrary,
+  });
 
   @override
   State<GameShell> createState() => _GameShellState();
@@ -129,6 +134,17 @@ class _GameShellState extends State<GameShell> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (widget.onExitToLibrary != null) ...[
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: ConsolePalette.textBody,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            onPressed: widget.onExitToLibrary,
+                            child: const Text('游戏库', style: TextStyle(fontSize: 13)),
+                          ),
+                          const SizedBox(width: 2),
+                        ],
                         TextButton(
                           style: TextButton.styleFrom(
                             foregroundColor: ConsolePalette.textBody,

@@ -39,8 +39,11 @@ abstract class EraModule {
   void onInitNewGame(GameState state) {}
 }
 
+/// 模组工厂函数签名：每次启动游戏或触发 Flutter 热重载时生成全新模组实例，确保新代码即刻生效。
+typedef EraModuleFactory = EraModule Function();
+
 /// ERA 纯 Dart 声明式文字游戏主引擎。
-/// 同时作为 EraContext、NodeExecutionHost 与 BuiltInSceneServices，以单一 EraNodeRunner 驱动全部系统。
+/// 同时作为 EraContext、NodeExecutionHost 与 BuiltInSceneServices，支持无损保留进度的热重载。
 class EraEngine extends EraContext
     with EngineObservable
     implements NodeExecutionHost, BuiltInSceneServices {
@@ -63,7 +66,8 @@ class EraEngine extends EraContext
   @override
   late final ShopService shopService;
 
-  final List<EraModule> _modules = <EraModule>[];
+  final List<EraModuleFactory> _moduleFactories = <EraModuleFactory>[];
+  final List<EraModule> _activeModules = <EraModule>[];
 
   /// 外部 UI 注册的打开存档弹窗回调
   VoidCallback? onRequestOpenSaveDialog;
@@ -71,6 +75,7 @@ class EraEngine extends EraContext
   SceneRenderSnapshot _activeSnapshot = const SceneRenderSnapshot();
   Completer<dynamic>? _inputCompleter;
   InputWaitMode _waitMode = InputWaitMode.none;
+  bool _isWaitingSceneInput = false;
   String _inputPrompt = '输入指令编号或点击上方按钮...';
   int _sessionGeneration = 0;
   bool _isRunning = false;
@@ -139,14 +144,22 @@ class EraEngine extends EraContext
   }
 
   // ===========================================================================
-  // 模组与内容注册
+  // 模组与内容注册（支持热重载无损重建）
   // ===========================================================================
 
-  void registerModule(EraModule module) {
-    _modules.add(module);
+  /// 通过工厂函数注册模组（推荐：支持 Flutter Hot Reload 时重新构造并刷新全部定义）
+  void registerModuleFactory(EraModuleFactory factory) {
+    _moduleFactories.add(factory);
+    final module = factory();
+    _activeModules.add(module);
     module.onRegister(this);
     registry.recordModuleSummary('${module.name} v${module.version}');
     notifyListeners();
+  }
+
+  /// 直接注册模组实例（内部自动包装为工厂，兼容热重载重新调用 onRegister）
+  void registerModule(EraModule module) {
+    registerModuleFactory(() => module);
   }
 
   void registerCommand(EraCommand command) {
@@ -161,6 +174,35 @@ class EraEngine extends EraContext
 
   void registerEvent(EraEvent event) {
     registry.registerEvent(event);
+    notifyListeners();
+  }
+
+  /// 开发期无损热重载（由 Flutter `State.reassemble()` 自动调用）：
+  /// 1. 完整保留当前 `state` 与 `scenes` 栈；
+  /// 2. 清空并重新注册全部模组定义（地点/角色模板/物品/商店/指令/事件/剧情/钩子），不重复叠加监听；
+  /// 3. 若当前正处于场景等待输入状态，立即重绘当前场景并刷新按钮路由表，不中断等待输入。
+  void hotReload() {
+    if (_moduleFactories.isNotEmpty) {
+      registry.clear();
+      eventBus.clear();
+      _activeModules.clear();
+
+      for (final factory in _moduleFactories) {
+        final module = factory();
+        _activeModules.add(module);
+        module.onRegister(this);
+        registry.recordModuleSummary('${module.name} v${module.version}');
+      }
+    }
+
+    // 仅在场景顶层等待输入时重绘当前场景，避免打断正在进行的多步剧情 Menu 或 Pause
+    final activeScene = scenes.current;
+    if (_isWaitingSceneInput && activeScene != null) {
+      buffer.clear();
+      _activeSnapshot = runner.renderScene(activeScene, this);
+    }
+
+    state.touch();
     notifyListeners();
   }
 
@@ -184,6 +226,14 @@ class EraEngine extends EraContext
     }
 
     _runLoop(gen);
+  }
+
+  /// 直接从指定存档槽位启动（供游戏库主页「继续自动存档」一键直达；若槽位不存在则回退标题页）
+  Future<void> startFromSlot(String slotId) async {
+    final loaded = await loadFromSlot(slotId);
+    if (!loaded) {
+      await start(skipTitle: false);
+    }
   }
 
   @override
@@ -234,7 +284,7 @@ class EraEngine extends EraContext
       state.characters.putIfAbsent(id, () => template.clone());
     });
 
-    for (final mod in _modules) {
+    for (final mod in _activeModules) {
       mod.onInitNewGame(state);
     }
 
@@ -254,7 +304,13 @@ class EraEngine extends EraContext
         _activeSnapshot = runner.renderScene(activeScene, this);
         notifyListeners();
 
-        final input = await waitInput(prompt: '输入指令编号或点击按钮...');
+        _isWaitingSceneInput = true;
+        final dynamic input;
+        try {
+          input = await waitInput(prompt: '输入指令编号或点击按钮...');
+        } finally {
+          _isWaitingSceneInput = false;
+        }
         if (_sessionGeneration != generation) break;
 
         final matched = _activeSnapshot.matchInput(input);
@@ -279,6 +335,7 @@ class EraEngine extends EraContext
     } finally {
       if (_sessionGeneration == generation) {
         _isRunning = false;
+        _isWaitingSceneInput = false;
         notifyListeners();
       }
     }
@@ -290,6 +347,7 @@ class EraEngine extends EraContext
     }
     _inputCompleter = null;
     _waitMode = InputWaitMode.none;
+    _isWaitingSceneInput = false;
   }
 
   // ===========================================================================

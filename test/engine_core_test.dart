@@ -1,8 +1,10 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:text_engine/core/era_core.dart';
-import 'package:text_engine/sample_game/chronicle_module.dart';
+import 'package:text_engine/games/games.dart';
+import 'package:text_engine/storage/prefs_save_storage.dart';
 
 /// 确定性随机数序列，确保属性检定测试 100% 可复现。
 class _SequenceRandom implements Random {
@@ -23,6 +25,68 @@ class _SequenceRandom implements Random {
 
   @override
   double nextDouble() => 0.5;
+}
+
+/// 模拟开发期代码变更的测试模组（用于验证无损热重载）
+class _HotReloadProbeModule extends EraModule {
+  final int revision;
+  final void Function() onAfterCommandFired;
+
+  _HotReloadProbeModule({
+    required this.revision,
+    required this.onAfterCommandFired,
+  });
+
+  @override
+  String get id => 'hot_reload_probe';
+
+  @override
+  String get name => '热重载测试模组';
+
+  @override
+  String get version => '1.$revision.0';
+
+  @override
+  void onRegister(EraEngine engine) {
+    final reg = engine.registry;
+    reg.meta = GameMeta(
+      id: id,
+      title: '热重载测试 v$revision',
+      subtitle: '修订版本 $revision',
+    );
+    reg.initialState = const InitialStateConfig(
+      money: 100,
+      startLocationId: 'base',
+      masterId: 'hero',
+    );
+    reg.registerLocation(
+      const LocationDefinition(id: 'base', name: '测试营地'),
+    );
+    reg.registerCharacter(
+      Character(
+        id: 'hero',
+        name: '测试员',
+        bases: <String, CharacterBase>{
+          '体力': CharacterBase(current: 500, max: 500),
+        },
+      ),
+    );
+    reg.registerCommand(
+      EraCommand(
+        id: 1,
+        name: '测试行动_rev$revision',
+        category: '测试',
+        body: (_) => Sequence([
+          Mutate((tx) => tx.money(revision * 50)),
+          Narrate('执行了修订版 $revision 的逻辑'),
+        ]),
+      ),
+    );
+    engine.eventBus.on(EngineLifecycleEvent.onAfterCommand, (ctx, meta) {
+      onAfterCommandFired();
+      return const EmptyNode();
+    });
+  }
 }
 
 void main() {
@@ -91,7 +155,7 @@ void main() {
     test('CheckSystem and CheckNode incorporate ability, equipment, and talent bonuses', () async {
       // nextInt(20) => 9 => 掷骰 10
       final engine = EraEngine(rng: _SequenceRandom(<int>[9]));
-      engine.registerModule(ChronicleGameModule());
+      engine.registerModuleFactory(starportChronicleGame.createModule);
       await engine.start(skipTitle: true);
 
       engine.state.addItem('brass_monocle', 1);
@@ -125,7 +189,7 @@ void main() {
 
     test('Item onUse switch expression reacts differently per companion & Shop buy/sell works', () async {
       final engine = EraEngine();
-      engine.registerModule(ChronicleGameModule());
+      engine.registerModuleFactory(starportChronicleGame.createModule);
       await engine.start(skipTitle: true);
 
       // 给艾莉亚赠送书签 -> 好感 +45
@@ -161,7 +225,7 @@ void main() {
 
     test('NodeBuilder evaluates lazily after Mutate within the same Sequence', () async {
       final engine = EraEngine();
-      engine.registerModule(ChronicleGameModule());
+      engine.registerModuleFactory(starportChronicleGame.createModule);
       await engine.start(skipTitle: true);
 
       int observedAfterMutate = -1;
@@ -185,7 +249,7 @@ void main() {
   group('EraEngine end-to-end declarative scenes, stories, events & saves', () {
     test('routes scene ActionButtons, runs custom HarborBoardScene, events & JSON saves', () async {
       final engine = EraEngine(rng: _SequenceRandom(<int>[15]));
-      engine.registerModule(ChronicleGameModule());
+      engine.registerModuleFactory(starportChronicleGame.createModule);
       await engine.start(skipTitle: true);
 
       expect(engine.currentScene, isA<MainHubScene>());
@@ -247,6 +311,114 @@ void main() {
       await engine.start(skipTitle: false);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.currentScene, isA<TitleScene>());
+
+      engine.dispose();
+    });
+  });
+
+  group('Hot Reload, SharedPreferences Persistence & Modular Game Catalog', () {
+    test('hotReload preserves live state and scene, updates definitions, and avoids duplicate hooks', () async {
+      int currentRevision = 1;
+      int hookFiredCount = 0;
+
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _HotReloadProbeModule(
+          revision: currentRevision,
+          onAfterCommandFired: () => hookFiredCount++,
+        ),
+      );
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      engine.state.addMoney(333);
+      engine.state.day = 5;
+      expect(engine.buffer.toPlainText(), contains('测试行动_rev1'));
+
+      // 模拟两次热重载，更新模组修订版本到 v2、v3
+      currentRevision = 2;
+      engine.hotReload();
+      currentRevision = 3;
+      engine.hotReload();
+
+      // 当前进度与场景必须 100% 无损保留
+      expect(engine.money, equals(433));
+      expect(engine.day, equals(5));
+      expect(engine.currentScene, isA<MainHubScene>());
+      // 场景重绘后应立即呈现最新指令名称
+      expect(engine.buffer.toPlainText(), contains('测试行动_rev3'));
+      expect(engine.registry.getCommand(1)?.name, equals('测试行动_rev3'));
+
+      // 执行热重载后的指令，应走 rev3 新逻辑（+150），且钩子仅触发 1 次（未重复叠加）
+      engine.sendInput(1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.money, equals(433 + 150));
+      expect(hookFiredCount, equals(1));
+
+      engine.dispose();
+    });
+
+    test('SharedPreferencesSaveStorage isolates saves per gameId and LauncherPreferences persists last game', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+
+      final storageA = SharedPreferencesSaveStorage(gameId: 'game_a');
+      final storageB = SharedPreferencesSaveStorage(gameId: 'game_b');
+      final managerA = SaveManager(storage: storageA);
+      final managerB = SaveManager(storage: storageB);
+
+      final stateA = GameState()
+        ..day = 3
+        ..money = 777
+        ..currentLocationId = 'harbor_square';
+      final stateB = GameState()
+        ..day = 1
+        ..money = 200
+        ..currentLocationId = 'camp';
+
+      await managerA.autoSave(state: stateA, locationName: '星港广场');
+      await managerA.saveToSlot(
+        slotId: 'slot_1',
+        state: stateA,
+        locationName: '星港广场',
+        customTitle: '星港手动档',
+      );
+      await managerB.autoSave(state: stateB, locationName: '林间营地');
+
+      final overviewA = await GameSaveOverview.loadForGame(storageA);
+      final overviewB = await GameSaveOverview.loadForGame(storageB);
+
+      expect(overviewA.totalSaves, equals(2));
+      expect(overviewA.autoSave?.meta.money, equals(777));
+      expect(overviewB.totalSaves, equals(1));
+      expect(overviewB.autoSave?.meta.money, equals(200));
+
+      await managerA.deleteSlot('slot_1');
+      expect((await storageA.listAll()).length, equals(1));
+      expect((await storageB.listAll()).length, equals(1));
+
+      const prefs = LauncherPreferences();
+      expect(await prefs.getLastPlayedGameId(), isNull);
+      await prefs.setLastPlayedGameId('starport_chronicle');
+      expect(await prefs.getLastPlayedGameId(), equals('starport_chronicle'));
+      await prefs.clearLastPlayedGameId();
+      expect(await prefs.getLastPlayedGameId(), isNull);
+    });
+
+    test('installedGames manifest registers both showcase games and StarterTemplateModule runs cleanly', () async {
+      expect(installedGames.map((g) => g.id), containsAll(<String>['starport_chronicle', 'starter_template']));
+
+      final engine = EraEngine(rng: _SequenceRandom(<int>[16]));
+      engine.registerModuleFactory(starterTemplateGame.createModule);
+      await engine.start(skipTitle: true);
+
+      expect(engine.master.name, equals('旅人'));
+      expect(engine.target?.name, equals('诺雅'));
+
+      final moneyBefore = engine.money;
+      engine.sendInput(1); // 执行「巡查周围」
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.money, equals(moneyBefore + 90));
+      expect(engine.turnCount, equals(1));
 
       engine.dispose();
     });

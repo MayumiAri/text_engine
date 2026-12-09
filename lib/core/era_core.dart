@@ -4,6 +4,7 @@ export 'engine.dart';
 export 'era_command.dart';
 export 'era_node.dart';
 export 'event_system.dart';
+export 'game_entry.dart';
 export 'game_state.dart';
 export 'item_system.dart';
 export 'node_runner.dart';
