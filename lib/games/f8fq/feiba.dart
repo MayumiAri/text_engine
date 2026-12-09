@@ -181,6 +181,28 @@ class FeiBaFenQianModule extends EraModule {
       ),
     );
 
+    reg.registerCommand(
+      EraCommand(
+        id: 3,
+        name: '干飞马',
+        category: '日常',
+        priority: 100,
+        available: (ctx) => ctx.base('体力') >= 100,
+        body: (ctx) => Sequence([
+          Mutate((tx) => tx
+            ..hp(-300)
+            ..sp(-250)
+            ..advanceTime(1)),
+          switch (ctx.master.getBase('气力').current) {
+            > 250 => Narrate(
+                '${ctx.master.name}在${ctx.locationName}干飞马（体力 -300，气力 -250）。',
+                color: EngineColor.sky),
+            _ => Say(ctx.master.name, '哎哟，我肚肚好疼哦!')
+          },
+        ]),
+      ),
+    );
+
     // 6. 条件事件示例：首次抵达石门遗迹触发
     reg.registerEvent(
       EraEvent(

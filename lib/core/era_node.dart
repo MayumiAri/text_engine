@@ -60,7 +60,8 @@ abstract class EraContext {
   int targetBase(String key) => base(key, actor: 'target');
 
   /// 读取角色基础能力等级（不含装备加成）
-  int abl(String key, {String? actor}) => _resolveActor(actor)?.getAbl(key) ?? 0;
+  int abl(String key, {String? actor}) =>
+      _resolveActor(actor)?.getAbl(key) ?? 0;
 
   /// 读取角色装备对某项能力的加成值
   int equipmentBonus(String abilityKey, {String? actor});
@@ -69,7 +70,8 @@ abstract class EraContext {
   int effectiveAbl(String key, {String? actor}) =>
       abl(key, actor: actor) + equipmentBonus(key, actor: actor);
 
-  int exp(String key, {String? actor}) => _resolveActor(actor)?.getExp(key) ?? 0;
+  int exp(String key, {String? actor}) =>
+      _resolveActor(actor)?.getExp(key) ?? 0;
 
   bool hasTalent(String key, {String? actor}) =>
       _resolveActor(actor)?.hasTalent(key) ?? false;
@@ -93,7 +95,8 @@ abstract class EraContext {
 
   bool targetIs(String characterId) => state.targetId == characterId;
 
-  bool eventTriggered(String eventId) => state.triggeredEvents.contains(eventId);
+  bool eventTriggered(String eventId) =>
+      state.triggeredEvents.contains(eventId);
 
   Character? _resolveActor(String? actor) {
     if (actor == null || actor == 'master') return state.master;
@@ -113,7 +116,8 @@ class StateTx {
   StateTx(this.state);
 
   List<int> get pendingTimeAdvances => List.unmodifiable(_pendingTimeAdvances);
-  List<String> get pendingLocationMoves => List.unmodifiable(_pendingLocationMoves);
+  List<String> get pendingLocationMoves =>
+      List.unmodifiable(_pendingLocationMoves);
   List<String> get pendingItemNotices => List.unmodifiable(_pendingItemNotices);
 
   Character? _resolveActor(String? actor) {
@@ -122,18 +126,19 @@ class StateTx {
     return state.characters[actor];
   }
 
-  void hp(int delta, {String? actor}) => base('体力', delta, actor: actor);
+  int hp(int delta, {String? actor}) => base('体力', delta, actor: actor);
 
-  void sp(int delta, {String? actor}) => base('气力', delta, actor: actor);
+  int sp(int delta, {String? actor}) => base('气力', delta, actor: actor);
 
-  void favor(int delta, {String actor = 'target'}) =>
+  int favor(int delta, {String actor = 'target'}) =>
       base('好感度', delta, actor: actor);
 
-  void base(String key, int delta, {String? actor}) {
+  int base(String key, int delta, {String? actor}) {
     final c = _resolveActor(actor);
-    if (c == null) return;
+    if (c == null) return 0;
     c.getBase(key).modify(delta);
     state.touch();
+    return c.getBase(key).current;
   }
 
   void abl(String key, int delta, {String? actor}) {
