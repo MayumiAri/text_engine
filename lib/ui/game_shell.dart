@@ -1,0 +1,183 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+
+import '../core/engine.dart';
+import 'console_view.dart';
+import 'save_load_dialog.dart';
+import 'status_sidebar.dart';
+import 'theme.dart';
+
+/// 现代文字游戏响应式工作台外壳：
+/// 单行三段式顶栏 + 中央富文本终端控制台 + 右侧固定/抽屉状态栏。
+class GameShell extends StatefulWidget {
+  final EraEngine engine;
+
+  const GameShell({super.key, required this.engine});
+
+  @override
+  State<GameShell> createState() => _GameShellState();
+}
+
+class _GameShellState extends State<GameShell> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.engine.addListener(_refresh);
+    widget.engine.state.addListener(_refresh);
+    widget.engine.onRequestOpenSaveDialog = _openSaveDialog;
+  }
+
+  @override
+  void dispose() {
+    if (widget.engine.onRequestOpenSaveDialog == _openSaveDialog) {
+      widget.engine.onRequestOpenSaveDialog = null;
+    }
+    widget.engine.removeListener(_refresh);
+    widget.engine.state.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _openSaveDialog() {
+    if (!mounted) return;
+    SaveLoadDialog.show(context, widget.engine);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+        final state = widget.engine.state;
+        final meta = widget.engine.registry.meta;
+        final locationName = widget.engine.resolveLocationName(state.currentLocationId);
+        final sceneTitle = widget.engine.currentScene?.title ?? '';
+
+        return Scaffold(
+          key: _scaffoldKey,
+          endDrawer: isWide
+              ? null
+              : Drawer(
+                  width: 320,
+                  backgroundColor: ConsolePalette.panel,
+                  child: SafeArea(
+                    child: StatusSidebar(engine: widget.engine),
+                  ),
+                ),
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(54),
+            child: Container(
+              decoration: const BoxDecoration(
+                color: ConsolePalette.panel,
+                border: Border(
+                  bottom: BorderSide(color: ConsolePalette.border),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: SafeArea(
+                bottom: false,
+                child: Row(
+                  children: [
+                    // Zone 1: 游戏标题
+                    Text(
+                      meta.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: ConsolePalette.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+
+                    const SizedBox(width: 24),
+
+                    // Zone 2: 简洁实时状态摘要（纯文本 · 分隔）
+                    Expanded(
+                      child: state.characters.isNotEmpty
+                          ? Text(
+                              '第 ${state.day} 天 · ${state.timeSlotName} · $locationName · \$${state.money}${sceneTitle.isEmpty ? '' : ' · $sceneTitle'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: ConsolePalette.textMuted,
+                                fontSize: 13,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            )
+                          : Text(
+                              meta.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: ConsolePalette.textMuted,
+                                fontSize: 13,
+                              ),
+                            ),
+                    ),
+
+                    const SizedBox(width: 16),
+
+                    // Zone 3: 核心操作按钮
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: ConsolePalette.textBody,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          onPressed: () => widget.engine.start(skipTitle: false),
+                          child: const Text('标题', style: TextStyle(fontSize: 13)),
+                        ),
+                        const SizedBox(width: 4),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: ConsolePalette.accent,
+                            side: const BorderSide(color: ConsolePalette.border),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            minimumSize: const Size(0, 34),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          onPressed: _openSaveDialog,
+                          child: const Text('存档管理', style: TextStyle(fontSize: 13)),
+                        ),
+                        if (!isWide) ...[
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: '打开状态与背包栏',
+                            icon: const Icon(Icons.menu_open, size: 20),
+                            color: ConsolePalette.textPrimary,
+                            onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          body: Row(
+            children: [
+              Expanded(child: ConsoleView(engine: widget.engine)),
+              if (isWide) StatusSidebar(engine: widget.engine),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

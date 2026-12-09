@@ -1,0 +1,493 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+
+import '../core/engine.dart';
+import '../core/game_state.dart';
+import '../core/item_system.dart';
+import 'theme.dart';
+
+/// 侧边角色状态与背包面板（宽屏固定右侧栏，窄屏复用为可展开抽屉）。
+class StatusSidebar extends StatefulWidget {
+  final EraEngine engine;
+
+  const StatusSidebar({super.key, required this.engine});
+
+  @override
+  State<StatusSidebar> createState() => _StatusSidebarState();
+}
+
+class _StatusSidebarState extends State<StatusSidebar> {
+  int _activeTab = 0; // 0: 角色与属性, 1: 背包与装备
+
+  @override
+  void initState() {
+    super.initState();
+    widget.engine.state.addListener(_refresh);
+    widget.engine.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(covariant StatusSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.engine != widget.engine) {
+      oldWidget.engine.state.removeListener(_refresh);
+      oldWidget.engine.removeListener(_refresh);
+      widget.engine.state.addListener(_refresh);
+      widget.engine.addListener(_refresh);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.engine.state.removeListener(_refresh);
+    widget.engine.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.engine.state;
+    final hasCharacters = state.characters.isNotEmpty;
+    final locationName = widget.engine.resolveLocationName(state.currentLocationId);
+
+    return Container(
+      width: 320,
+      decoration: const BoxDecoration(
+        color: ConsolePalette.panel,
+        border: Border(
+          left: BorderSide(color: ConsolePalette.border),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 世界状态概要（纯文本元数据，无冗余胶囊）
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  locationName,
+                  style: const TextStyle(
+                    color: ConsolePalette.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '第 ${state.day} 天 · ${state.timeSlotName} · 资金 \$${state.money}',
+                  style: const TextStyle(
+                    color: ConsolePalette.textMuted,
+                    fontSize: 12.5,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 分段页签切换
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: ConsolePalette.canvas,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: ConsolePalette.border),
+              ),
+              child: Row(
+                children: [
+                  _buildSegmentTab(0, '角色与属性'),
+                  _buildSegmentTab(1, '背包 (${state.inventory.length})'),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: ConsolePalette.border),
+
+          Expanded(
+            child: !hasCharacters
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        '开始新旅程或读取存档后，这里将实时展示角色状态与背包物品。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: ConsolePalette.textMuted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  )
+                : _activeTab == 0
+                    ? _buildCharacterTab(state)
+                    : _buildInventoryTab(state),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSegmentTab(int index, String label) {
+    final active = _activeTab == index;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = index),
+        borderRadius: BorderRadius.circular(5),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? ConsolePalette.panelElevated : Colors.transparent,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              color: active ? ConsolePalette.accent : ConsolePalette.textMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCharacterTab(GameState state) {
+    final master = state.master;
+    final companions = state.companions;
+    final target = state.target;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildSectionTitle('${master.name}${master.title.isEmpty ? '' : ' · ${master.title}'}'),
+        const SizedBox(height: 10),
+        ...master.bases.entries.map(
+          (e) => _buildProgressRow(
+            e.key,
+            e.value.current,
+            e.value.max,
+            _colorForBase(e.key),
+          ),
+        ),
+        if (master.abilities.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _buildSubLabel('能力等级'),
+          const SizedBox(height: 6),
+          ...master.abilities.entries.map((e) {
+            final bonus = widget.engine.inventoryService.getEquipmentBonus(master, e.key);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    e.key,
+                    style: const TextStyle(color: ConsolePalette.textBody, fontSize: 13),
+                  ),
+                  Text(
+                    bonus > 0 ? 'Lv.${e.value} (+$bonus)' : 'Lv.${e.value}',
+                    style: const TextStyle(
+                      color: ConsolePalette.textPrimary,
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+        if (master.talents.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _buildSubLabel('特质'),
+          const SizedBox(height: 4),
+          Text(
+            master.talents.keys.join(' · '),
+            style: const TextStyle(color: ConsolePalette.violet, fontSize: 12.5),
+          ),
+        ],
+
+        if (companions.isNotEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Divider(height: 1, color: ConsolePalette.border),
+          ),
+          _buildSectionTitle('当前互动目标'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: companions.map((npc) {
+              final selected = npc.id == state.targetId;
+              return OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: selected
+                      ? ConsolePalette.accent
+                      : ConsolePalette.textMuted,
+                  backgroundColor: selected
+                      ? ConsolePalette.panelElevated
+                      : Colors.transparent,
+                  side: BorderSide(
+                    color: selected
+                        ? ConsolePalette.accent
+                        : ConsolePalette.border,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 32),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+                onPressed: () => widget.engine.switchTarget(npc.id),
+                child: Text(npc.name, style: const TextStyle(fontSize: 12.5)),
+              );
+            }).toList(),
+          ),
+          if (target != null) ...[
+            const SizedBox(height: 12),
+            if (target.title.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '${target.title}${target.talents.isEmpty ? '' : ' · ${target.talents.keys.join(' / ')}'}',
+                  style: const TextStyle(
+                    color: ConsolePalette.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ...target.bases.entries.map(
+              (e) => _buildProgressRow(
+                e.key,
+                e.value.current,
+                e.value.max,
+                _colorForBase(e.key),
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildInventoryTab(GameState state) {
+    final master = state.master;
+    final itemIds = state.inventory.keys.toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildSectionTitle('已穿戴装备'),
+        const SizedBox(height: 8),
+        if (master.equipment.isEmpty)
+          const Text(
+            '暂无装备',
+            style: TextStyle(color: ConsolePalette.textMuted, fontSize: 12.5),
+          )
+        else
+          ...master.equipment.entries.map((entry) {
+            final item = widget.engine.registry.getItem(entry.value);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${entry.key} · ${item?.name ?? entry.value}',
+                          style: const TextStyle(
+                            color: ConsolePalette.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (item != null && item.statBonuses.isNotEmpty)
+                          Text(
+                            item.statBonuses.entries
+                                .map((b) => '${b.key} +${b.value}')
+                                .join(' · '),
+                            style: const TextStyle(
+                              color: ConsolePalette.emerald,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      final fb = widget.engine.inventoryService
+                          .unequipSlot(entry.key, master, state);
+                      widget.engine.buffer.printL(fb.message);
+                    },
+                    child: const Text('卸下', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            );
+          }),
+
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 14),
+          child: Divider(height: 1, color: ConsolePalette.border),
+        ),
+        _buildSectionTitle('随身物品'),
+        const SizedBox(height: 8),
+        if (itemIds.isEmpty)
+          const Text(
+            '背包为空，可前往市集商店选购补给或赠礼。',
+            style: TextStyle(color: ConsolePalette.textMuted, fontSize: 12.5),
+          )
+        else
+          ...itemIds.map((id) {
+            final item = widget.engine.registry.getItem(id);
+            final count = state.getItemCount(id);
+            if (item == null) return const SizedBox.shrink();
+
+            final canDirectAct = item.type == ItemType.consumable ||
+                item.type == ItemType.equipment ||
+                item.type == ItemType.gift;
+            final actionLabel = switch (item.type) {
+              ItemType.consumable => '使用',
+              ItemType.equipment => '装备',
+              ItemType.gift => '赠予',
+              _ => '',
+            };
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${item.name} ×$count',
+                          style: const TextStyle(
+                            color: ConsolePalette.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (canDirectAct)
+                        SizedBox(
+                          height: 28,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: ConsolePalette.accent,
+                              side: const BorderSide(color: ConsolePalette.border),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                            ),
+                            onPressed: () => widget.engine.useItemFromUi(item.id),
+                            child: Text(actionLabel, style: const TextStyle(fontSize: 12)),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${item.type.label} · ${item.description}',
+                    style: const TextStyle(
+                      color: ConsolePalette.textMuted,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildSectionTitle(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: ConsolePalette.textPrimary,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
+  Widget _buildSubLabel(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: ConsolePalette.textMuted,
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+  }
+
+  Widget _buildProgressRow(String label, int current, int max, Color color) {
+    final ratio = max > 0 ? (current / max).clamp(0.0, 1.0) : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(color: ConsolePalette.textBody, fontSize: 12.5),
+              ),
+              Text(
+                '$current / $max',
+                style: const TextStyle(
+                  color: ConsolePalette.textPrimary,
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 5,
+              backgroundColor: ConsolePalette.canvas,
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _colorForBase(String key) {
+    if (key == '好感度') return ConsolePalette.rose;
+    if (key == '气力') return ConsolePalette.sky;
+    if (key == '理智') return ConsolePalette.violet;
+    return ConsolePalette.emerald;
+  }
+}

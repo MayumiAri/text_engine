@@ -1,63 +1,169 @@
-import 'package:material_ui/material_ui.dart';
-
+import 'observable.dart';
 import 'text_span.dart';
 
-/// 文本缓冲区，管理控制台的所有输出行
-class TextBuffer extends ChangeNotifier {
-  final List<List<EngineSpan>> _lines = [[]];
+/// 文本缓冲区，管理控制台的所有输出行。
+/// 支持最大行数裁剪、批量更新抑制频繁刷新、清行与丰富 ERA 输出指令。
+class TextBuffer with EngineObservable {
+  final int maxLines;
+  final List<List<EngineSpan>> _lines = <List<EngineSpan>>[<EngineSpan>[]];
+  int _batchDepth = 0;
+  bool _dirty = false;
+
+  TextBuffer({this.maxLines = 600});
+
   int get lineCount => _lines.length;
-  List<List<EngineSpan>> get lines => List.unmodifiable(_lines);
+
+  List<List<EngineSpan>> get lines => List<List<EngineSpan>>.unmodifiable(_lines);
+
+  /// 批量写入文本，结束时仅触发一次 UI 刷新。
+  void batch(void Function() action) {
+    _batchDepth++;
+    try {
+      action();
+    } finally {
+      _batchDepth--;
+      if (_batchDepth == 0 && _dirty) {
+        _dirty = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _markDirty() {
+    _trimIfNeeded();
+    if (_batchDepth > 0) {
+      _dirty = true;
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void _trimIfNeeded() {
+    if (_lines.length > maxLines) {
+      final overflow = _lines.length - maxLines;
+      _lines.removeRange(0, overflow);
+    }
+  }
 
   /// 打印普通文本（不换行）
-  void print(String text, {Color? color, bool bold = false}) {
+  void print(
+    String text, {
+    EngineColor? color,
+    bool bold = false,
+    bool italic = false,
+    double? fontSize,
+  }) {
     if (text.isEmpty) return;
-    final spans = _parsePlainText(text, color: color, bold: bold);
-    _lines.last.addAll(spans);
-    notifyListeners();
+    final style = TextSpanStyle(
+      color: color,
+      bold: bold,
+      italic: italic,
+      fontSize: fontSize,
+    );
+    final parts = text.split('\n');
+    for (int i = 0; i < parts.length; i++) {
+      if (parts[i].isNotEmpty) {
+        _lines.last.add(PlainTextSpan(parts[i], style: style));
+      }
+      if (i < parts.length - 1) {
+        _lines.add(<EngineSpan>[]);
+      }
+    }
+    _markDirty();
   }
 
   /// 打印文本并换行 (PRINTL)
-  void printL([String text = '', Color? color, bool bold = false]) {
-    if (text.isNotEmpty) {
-      print(text, color: color, bold: bold);
-    }
-    lineBreak();
+  void printL([
+    String text = '',
+    EngineColor? color,
+    bool bold = false,
+    bool italic = false,
+  ]) {
+    batch(() {
+      if (text.isNotEmpty) {
+        print(text, color: color, bold: bold, italic: italic);
+      }
+      lineBreak();
+    });
   }
 
   /// 打印带颜色的文本 (PRINTC)
-  void printC(String text, Color color, {bool bold = false}) {
+  void printC(String text, EngineColor color, {bool bold = false}) {
     print(text, color: color, bold: bold);
+  }
+
+  /// 打印场景/章节标题头
+  void printHeader(String title, {String? subtitle, EngineColor? color}) {
+    batch(() {
+      drawLine(char: '═', color: color ?? EngineColor.accent);
+      print(title, color: color ?? EngineColor.brightText, bold: true, fontSize: 16);
+      if (subtitle != null && subtitle.isNotEmpty) {
+        print('  ·  $subtitle', color: EngineColor.muted, fontSize: 13);
+      }
+      lineBreak();
+      drawLine(char: '─', color: EngineColor.divider);
+    });
+  }
+
+  /// 打印结构化提示块
+  void printCallout(
+    String message, {
+    String? title,
+    CalloutTone tone = CalloutTone.info,
+  }) {
+    batch(() {
+      if (_lines.last.isNotEmpty) {
+        lineBreak();
+      }
+      _lines.last.add(CalloutSpan(title: title, message: message, tone: tone));
+      lineBreak();
+    });
   }
 
   /// 打印可点击按钮 (PRINTBUTTON)
   void printButton(
     String text,
     dynamic value, {
-    Color? color = Colors.lightBlueAccent,
+    EngineColor? color = EngineColor.accent,
     bool bold = false,
     bool enabled = true,
+    String? tooltip,
   }) {
     _lines.last.add(
       ButtonSpan(
         text: text,
         value: value,
-        style: TextSpanStyle(color: enabled ? color : Colors.grey, bold: bold),
+        style: TextSpanStyle(
+          color: enabled ? color : EngineColor.muted,
+          bold: bold,
+        ),
         enabled: enabled,
+        tooltip: tooltip,
       ),
     );
-    notifyListeners();
+    _markDirty();
   }
 
   /// 打印按钮并换行 (PRINTBUTTONL)
   void printButtonL(
     String text,
     dynamic value, {
-    Color? color = Colors.lightBlueAccent,
+    EngineColor? color = EngineColor.accent,
     bool bold = false,
     bool enabled = true,
+    String? tooltip,
   }) {
-    printButton(text, value, color: color, bold: bold, enabled: enabled);
-    lineBreak();
+    batch(() {
+      printButton(
+        text,
+        value,
+        color: color,
+        bold: bold,
+        enabled: enabled,
+        tooltip: tooltip,
+      );
+      lineBreak();
+    });
   }
 
   /// 打印条状进度条 (BARL)
@@ -65,58 +171,93 @@ class TextBuffer extends ChangeNotifier {
     required String label,
     required num current,
     required num max,
-    int length = 15,
-    Color filledColor = Colors.greenAccent,
+    int length = 16,
+    EngineColor filledColor = EngineColor.emerald,
+    bool showValues = true,
   }) {
-    _lines.last.add(
-      BarSpan(
-        label: label,
-        current: current,
-        max: max,
-        length: length,
-        filledColor: filledColor,
-      ),
-    );
-    lineBreak();
+    batch(() {
+      _lines.last.add(
+        BarSpan(
+          label: label,
+          current: current,
+          max: max,
+          length: length,
+          filledColor: filledColor,
+          showValues: showValues,
+        ),
+      );
+      lineBreak();
+    });
   }
 
   /// 打印分割线 (DRAWLINE)
-  void drawLine({String char = '―', int count = 48, Color? color}) {
-    _lines.last.add(
-      DividerSpan(char: char, count: count, color: color ?? Colors.white30),
-    );
-    lineBreak();
+  void drawLine({
+    String char = '─',
+    int count = 48,
+    EngineColor? color,
+    String? title,
+  }) {
+    batch(() {
+      if (_lines.last.isNotEmpty) {
+        lineBreak();
+      }
+      _lines.last.add(
+        DividerSpan(
+          char: char,
+          count: count,
+          color: color ?? EngineColor.divider,
+          title: title,
+        ),
+      );
+      lineBreak();
+    });
   }
 
   /// 强制换行
   void lineBreak() {
-    _lines.add([]);
-    notifyListeners();
+    _lines.add(<EngineSpan>[]);
+    _markDirty();
   }
 
-  /// 清屏 (CLEARLINE / REDRAW)
+  /// 删除末尾指定行数 (CLEARLINE)
+  void clearLine([int count = 1]) {
+    if (count <= 0) return;
+    final removable = count.clamp(0, _lines.length - 1);
+    if (removable > 0) {
+      _lines.removeRange(_lines.length - removable, _lines.length);
+    } else if (_lines.isNotEmpty) {
+      _lines.last.clear();
+    }
+    _markDirty();
+  }
+
+  /// 清屏 (REDRAW / CLEAR)
   void clear() {
     _lines.clear();
-    _lines.add([]);
-    notifyListeners();
+    _lines.add(<EngineSpan>[]);
+    _markDirty();
   }
 
-  List<EngineSpan> _parsePlainText(
-    String text, {
-    Color? color,
-    bool bold = false,
-  }) {
-    final style = TextSpanStyle(color: color, bold: bold);
-    final parts = text.split('\n');
-    final result = <EngineSpan>[];
-    for (int i = 0; i < parts.length; i++) {
-      if (parts[i].isNotEmpty) {
-        result.add(PlainTextSpan(parts[i], style: style));
+  /// 导出纯文本日志（便于调试与测试断言）
+  String toPlainText() {
+    final buf = StringBuffer();
+    for (final line in _lines) {
+      for (final span in line) {
+        if (span is PlainTextSpan) {
+          buf.write(span.text);
+        } else if (span is ButtonSpan) {
+          buf.write(span.text);
+        } else if (span is BarSpan) {
+          buf.write('${span.label} [${span.current}/${span.max}]');
+        } else if (span is CalloutSpan) {
+          if (span.title != null) buf.write('[${span.title}] ');
+          buf.write(span.message);
+        } else if (span is DividerSpan) {
+          buf.write(span.title ?? (span.char * 8));
+        }
       }
-      if (i < parts.length - 1) {
-        result.add(const LineBreakSpan());
-      }
+      buf.writeln();
     }
-    return result;
+    return buf.toString();
   }
 }

@@ -1,30 +1,28 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:text_engine/core/engine.dart';
-import 'package:text_engine/sample_game/sample_commands.dart';
+import 'package:text_engine/main.dart';
 
 void main() {
-  test('EraEngine state & command execution test', () async {
-    final engine = EraEngine();
-    engine.registerCommand(const ChatCommand());
-    engine.registerCommand(const RestCommand());
+  testWidgets('EraGameApp renders title screen and transitions into MainHubScene', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
 
-    expect(engine.state.master.name, equals('玩家'));
-    expect(engine.state.target?.name, equals('爱丽丝'));
+    await tester.pumpWidget(const EraGameApp());
+    await tester.pumpAndSettle();
 
-    // 测试命令执行
-    const restCmd = RestCommand();
-    final hpBefore = engine.state.master.getBase('体力').current;
-    await restCmd.execute(engine.state, engine.buffer);
-    final hpAfter = engine.state.master.getBase('体力').current;
+    // 标题画面应展示游戏标题与开始按钮
+    expect(find.text('星港纪事'), findsWidgets);
+    expect(find.text('开始新旅程'), findsOneWidget);
 
-    expect(hpAfter, greaterThanOrEqualTo(hpBefore));
-    expect(engine.buffer.lineCount, greaterThan(1));
+    // 点击「开始新旅程」进入主场景
+    await tester.tap(find.text('开始新旅程'));
+    await tester.pumpAndSettle();
+
+    // 侧边栏与主场景应显示主角与互动目标信息
+    expect(find.textContaining('林砚'), findsWidgets);
+    expect(find.textContaining('艾莉亚'), findsWidgets);
   });
 }
