@@ -1,7 +1,7 @@
 import '../../core/era_core.dart';
 import 'state_extensions.dart';
 
-void registerStarterCommands(EraRegistry reg) {
+void registerStarterCommands(EngineRegistry reg) {
   reg.registerCommand(
     EraCommand(
       id: 1,
@@ -25,23 +25,23 @@ void registerStarterCommands(EraRegistry reg) {
           ),
           builder: (c, res) => switch (res.outcome) {
             CheckOutcome.criticalSuccess || CheckOutcome.success => Sequence([
-              Mutate((tx) {
-                tx
-                  ..money(90)
-                  ..favor(15);
-                if (c.at('ruin_gate') && !c.hasItem('rune_coin')) {
-                  tx.give('rune_coin');
-                }
-              }),
-              const Narrate(
-                '发现了一些有价值的古旧器物（资金 +\$90，好感度 +15）！',
-                color: EngineColor.emerald,
-              ),
-            ]),
+                Mutate((tx) {
+                  tx
+                    ..money(90)
+                    ..favor(15);
+                  if (c.at('ruin_gate') && !c.hasItem('rune_coin')) {
+                    tx.give('rune_coin');
+                  }
+                }),
+                const Narrate(
+                  '发现了一些有价值的古旧器物（资金 +\$90，好感度 +15）！',
+                  color: EngineColor.emerald,
+                ),
+              ]),
             _ => const Narrate(
-              '暂时没有特别发现，但熟悉了周围地形。',
-              color: EngineColor.muted,
-            ),
+                '暂时没有特别发现，但熟悉了周围地形。',
+                color: EngineColor.muted,
+              ),
           },
         ),
         Mutate((tx) => tx.advanceTime(1)),

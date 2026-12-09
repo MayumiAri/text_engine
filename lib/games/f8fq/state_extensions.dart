@@ -2,6 +2,7 @@ import '../../core/era_core.dart';
 
 /// 《飞爸坟前》只读状态扩展（与 `FeibaTxExt` 成对对称）
 extension FeibaContextExt on EraContext {
+  String get name => master.name;
   int get hp => base('体力');
   int get hpMax => baseMax('体力');
   int get sp => base('气力');

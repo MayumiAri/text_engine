@@ -1,7 +1,7 @@
 import '../../core/era_core.dart';
 import 'state_extensions.dart';
 
-void registerFeibaCommands(EraRegistry reg) {
+void registerFeibaCommands(EngineRegistry reg) {
   reg.registerCommand(
     EraCommand(
       id: 1,
@@ -25,23 +25,23 @@ void registerFeibaCommands(EraRegistry reg) {
           ),
           builder: (c, res) => switch (res.outcome) {
             CheckOutcome.criticalSuccess || CheckOutcome.success => Sequence([
-              Mutate((tx) {
-                tx
-                  ..money(90)
-                  ..favor(15);
-                if (c.at('ruin_gate') && !c.hasItem('rune_coin')) {
-                  tx.give('rune_coin');
-                }
-              }),
-              const Narrate(
-                '咦？这都有飞马干哦（资金 +\$90，好感度 +15）！',
-                color: EngineColor.emerald,
-              ),
-            ]),
+                Mutate((tx) {
+                  tx
+                    ..money(90)
+                    ..favor(15);
+                  if (c.at('ruin_gate') && !c.hasItem('rune_coin')) {
+                    tx.give('rune_coin');
+                  }
+                }),
+                const Narrate(
+                  '咦？这都有飞马干哦（资金 +\$90，好感度 +15）！',
+                  color: EngineColor.emerald,
+                ),
+              ]),
             _ => const Narrate(
-              '暂时没有特别发现，但熟悉了周围地形。',
-              color: EngineColor.muted,
-            ),
+                '暂时没有特别发现，但熟悉了周围地形。',
+                color: EngineColor.muted,
+              ),
           },
         ),
         Mutate((tx) => tx.advanceTime(1)),
@@ -61,16 +61,32 @@ void registerFeibaCommands(EraRegistry reg) {
           ..sp(250)
           ..advanceTime(1)),
         Narrate(
-          '${ctx.master.name}在公共厕所稍作歇息，与老鼠蟑螂交朋友（体力 +300，气力 +250）。',
+          '${ctx.master.name}在${ctx.locationName}的公共厕所中稍作歇息，与老鼠蟑螂交朋友。\n（体力 +300，气力 +250）',
           color: EngineColor.sky,
         ),
       ]),
     ),
   );
 
+  reg.registerCommand(EraCommand(
+      id: 3,
+      category: '日常',
+      name: '摆摊',
+      priority: 100,
+      available: (ctx) => ctx.hp >= 100,
+      body: (_) => Sequence([
+            Mutate((tx) => tx
+              ..hp(-100)
+              ..sp(-100)
+              ..money(1)
+              ..advanceTime(1)),
+            Eval((ctx) => Narrate(
+                '${ctx.name}在${ctx.locationName}摆了一${ctx.timeSlotName}摊，赚了8分钱。\n（体力-100，气力-100，资金+0.08 向上取整=1元）'))
+          ])));
+
   reg.registerCommand(
     EraCommand(
-      id: 3,
+      id: 4,
       name: '干飞马',
       category: '日常',
       priority: 100,
@@ -83,9 +99,9 @@ void registerFeibaCommands(EraRegistry reg) {
         Eval(
           (c) => switch (c.sp) {
             > 250 => Narrate(
-              '${c.master.name}在${c.locationName}干飞马（体力 -300，气力 -250）。',
-              color: EngineColor.sky,
-            ),
+                '${c.master.name}在${c.locationName}干飞马（体力 -300，气力 -250）。',
+                color: EngineColor.sky,
+              ),
             _ => Say(c.master.name, '哎哟，我肚肚好疼哦!'),
           },
         ),

@@ -1,6 +1,6 @@
 import '../../core/era_core.dart';
 
-void registerStarterEvents(EraRegistry reg) {
+void registerStarterEvents(EngineRegistry reg) {
   reg.registerEvent(
     EraEvent(
       id: 'evt_first_ruin',

@@ -1,7 +1,7 @@
 import '../../core/era_core.dart';
 import 'state_extensions.dart';
 
-void registerStarterItems(EraRegistry reg) {
+void registerStarterItems(EngineRegistry reg) {
   reg.registerItem(
     ItemDefinition(
       id: 'herbal_tea',

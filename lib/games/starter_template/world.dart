@@ -1,6 +1,6 @@
 import '../../core/era_core.dart';
 
-void registerStarterWorld(EraRegistry reg) {
+void registerStarterWorld(EngineRegistry reg) {
   reg.registerLocation(
     const LocationDefinition(
       id: 'camp',

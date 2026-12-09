@@ -1,12 +1,20 @@
 import '../../core/era_core.dart';
 
-void registerFeibaWorld(EraRegistry reg) {
+void registerFeibaWorld(EngineRegistry reg) {
   reg.registerLocation(
     const LocationDefinition(
       id: 'camp',
       name: '公交车上',
       description: '公交车上。',
-      connectedIds: <String>['ruin_gate'],
+      connectedIds: <String>['ruin_gate', 'subway'],
+    ),
+  );
+  reg.registerLocation(
+    const LocationDefinition(
+      id: 'subway',
+      name: '地铁站前',
+      description: '地铁站前，张顺飞在此支了个路边摊。',
+      connectedIds: <String>['camp'],
     ),
   );
   reg.registerLocation(
