@@ -118,7 +118,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
 
     return Scaffold(
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(54),
+        preferredSize: const Size.fromHeight(56),
         child: Container(
           decoration: const BoxDecoration(
             color: ConsolePalette.panel,
@@ -126,45 +126,97 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
               bottom: BorderSide(color: ConsolePalette.border),
             ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: SafeArea(
             bottom: false,
-            child: Row(
-              children: [
-                const Text(
-                  'ERA 游戏库',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: ConsolePalette.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: Text(
-                    '${_activeGames.length} 款已装配模块 · 本地持久化存档',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: ConsolePalette.textMuted,
-                      fontSize: 13,
-                      fontFeatures: [FontFeature.tabularFigures()],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isCompactBar = constraints.maxWidth < 520;
+                if (isCompactBar) {
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'ERA 游戏库',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: ConsolePalette.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${_activeGames.length} 款已装配模块 · 本地持久化存档',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: ConsolePalette.textMuted,
+                                fontSize: 11.5,
+                                height: 1.2,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: ConsolePalette.textBody,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: _loadOverviews,
+                        child: const Text('刷新', style: TextStyle(fontSize: 13)),
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    const Text(
+                      'ERA 游戏库',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ConsolePalette.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: ConsolePalette.textBody,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  onPressed: _loadOverviews,
-                  child: const Text('刷新存档', style: TextStyle(fontSize: 13)),
-                ),
-              ],
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: Text(
+                        '${_activeGames.length} 款已装配模块 · 本地持久化存档',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ConsolePalette.textMuted,
+                          fontSize: 13,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: ConsolePalette.textBody,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: _loadOverviews,
+                      child: const Text('刷新存档', style: TextStyle(fontSize: 13)),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -319,12 +371,16 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    '继续上次旅程 · ${entry.title}',
-                    style: const TextStyle(
-                      color: ConsolePalette.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: Text(
+                      '继续上次旅程 · ${entry.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: ConsolePalette.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -474,7 +530,9 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
           const SizedBox(height: 14),
 
           // 操作按钮组
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
             children: [
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -484,7 +542,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                     horizontal: 16,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(0, 36),
+                  minimumSize: const Size(0, 38),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(6),
                   ),
@@ -495,8 +553,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
-              if (hasAutoSave) ...[
-                const SizedBox(width: 10),
+              if (hasAutoSave)
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: ConsolePalette.textPrimary,
@@ -505,7 +562,7 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                       horizontal: 14,
                       vertical: 10,
                     ),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 38),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(6),
                     ),
@@ -513,7 +570,6 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
                   onPressed: () => _openGame(entry, resumeAutoSave: true),
                   child: const Text('继续自动存档', style: TextStyle(fontSize: 13)),
                 ),
-              ],
             ],
           ),
         ],

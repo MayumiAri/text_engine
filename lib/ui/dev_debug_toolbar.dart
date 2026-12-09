@@ -80,77 +80,120 @@ class _DevDebugToolbarState extends State<DevDebugToolbar> {
 
     final replayLabel = cp != null ? '重放: ${cp.label} (F6)' : '重放上一步 (F6)';
 
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Color(0xFF141820),
-        border: Border(
-          bottom: BorderSide(color: ConsolePalette.border),
-        ),
+    final actions = <Widget>[
+      _DevChipButton(
+        label: '热刷新 (F5)',
+        onPressed: _triggerHotReload,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          // 左侧：静默热重载状态文本（零胶囊，tabular figures）
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Text(
-              statusText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: report != null
-                    ? ConsolePalette.amber
-                    : ConsolePalette.textMuted,
-                fontSize: 12,
-                fontFeatures: const [FontFeature.tabularFigures()],
+      _DevChipButton(
+        label: replayLabel,
+        enabled: engine.canReplayLastAction,
+        accent: engine.canReplayLastAction,
+        onPressed: () => unawaited(engine.replayLastAction()),
+      ),
+      _DevChipButton(
+        label: autoReplay ? '自动重放: 开' : '自动重放: 关',
+        active: autoReplay,
+        onPressed: () {
+          engine.autoReplayOnHotReload = !autoReplay;
+        },
+      ),
+      _DevChipButton(
+        label: '直达测试',
+        onPressed: () => _DevJumpDialog.show(context, engine),
+      ),
+      _DevChipButton(
+        label: '数值速调',
+        onPressed: () => _DevStateTweakerDialog.show(context, engine),
+      ),
+      _DevChipButton(
+        label: '重置本局',
+        onPressed: () => unawaited(engine.startNewGame()),
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 640;
+
+        if (isCompact) {
+          return Container(
+            width: double.infinity,
+            decoration: const BoxDecoration(
+              color: Color(0xFF141820),
+              border: Border(
+                bottom: BorderSide(color: ConsolePalette.border),
               ),
             ),
-          ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    statusText,
+                    style: TextStyle(
+                      color: report != null
+                          ? ConsolePalette.amber
+                          : ConsolePalette.textMuted,
+                      fontSize: 11.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  for (var i = 0; i < actions.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    actions[i],
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
 
-          // 右侧：高频开发动作组
-          Wrap(
-            spacing: 6,
+        return Container(
+          width: double.infinity,
+          decoration: const BoxDecoration(
+            color: Color(0xFF141820),
+            border: Border(
+              bottom: BorderSide(color: ConsolePalette.border),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+          child: Wrap(
+            spacing: 8,
             runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _DevChipButton(
-                label: '热刷新 (F5)',
-                onPressed: _triggerHotReload,
+              // 左侧：静默热重载状态文本（零胶囊，tabular figures）
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: report != null
+                        ? ConsolePalette.amber
+                        : ConsolePalette.textMuted,
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
-              _DevChipButton(
-                label: replayLabel,
-                enabled: engine.canReplayLastAction,
-                accent: engine.canReplayLastAction,
-                onPressed: () => unawaited(engine.replayLastAction()),
-              ),
-              _DevChipButton(
-                label: autoReplay ? '自动重放: 开' : '自动重放: 关',
-                active: autoReplay,
-                onPressed: () {
-                  engine.autoReplayOnHotReload = !autoReplay;
-                },
-              ),
-              _DevChipButton(
-                label: '直达测试',
-                onPressed: () => _DevJumpDialog.show(context, engine),
-              ),
-              _DevChipButton(
-                label: '数值速调',
-                onPressed: () => _DevStateTweakerDialog.show(context, engine),
-              ),
-              _DevChipButton(
-                label: '重置本局',
-                onPressed: () => unawaited(engine.startNewGame()),
+
+              // 右侧：高频开发动作组
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actions,
               ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -241,6 +284,7 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
     final locations = reg.locations.values.toList();
 
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 540),
         child: Padding(
@@ -309,6 +353,7 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
     final selected = _tabIndex == idx;
     return Expanded(
       child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
         onTap: () => setState(() => _tabIndex = idx),
         borderRadius: BorderRadius.circular(5),
         child: Container(
@@ -558,6 +603,7 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
     final hasSession = state.characters.isNotEmpty;
 
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 560),
         child: Padding(

@@ -56,8 +56,18 @@ abstract class EraContext {
     return c.getBase(key).current;
   }
 
+  /// 读取主角（或指定角色）基础数值上限
+  int baseMax(String key, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null || !c.hasBase(key)) return 0;
+    return c.getBase(key).max;
+  }
+
   /// 读取当前目标角色基础数值（如好感度）
   int targetBase(String key) => base(key, actor: 'target');
+
+  /// 读取当前目标角色基础数值上限
+  int targetBaseMax(String key) => baseMax(key, actor: 'target');
 
   /// 读取角色基础能力等级（不含装备加成）
   int abl(String key, {String? actor}) =>
@@ -105,7 +115,7 @@ abstract class EraContext {
   }
 }
 
-/// 作用域化状态事务器（配合 Mutate 节点使用，支持级联 `tx..hp(-100)..money(160)`）。
+/// 作用域化状态事务器（配合 Mutate 节点使用，支持级联 `tx..base('体力', -100)..money(160)`，具体游戏可用 extension 封装成对读写）。
 /// 同步状态变更立刻生效并通知监听；时间推进与地点切换按队列有序触发完整生命周期钩子。
 class StateTx {
   final GameState state;
@@ -126,13 +136,7 @@ class StateTx {
     return state.characters[actor];
   }
 
-  int hp(int delta, {String? actor}) => base('体力', delta, actor: actor);
-
-  int sp(int delta, {String? actor}) => base('气力', delta, actor: actor);
-
-  int favor(int delta, {String actor = 'target'}) =>
-      base('好感度', delta, actor: actor);
-
+  /// 按增量修改角色基础槽位，并返回修改后的当前值（具体游戏可通过 extension 封装如 `tx.hp(-100)`）
   int base(String key, int delta, {String? actor}) {
     final c = _resolveActor(actor);
     if (c == null) return 0;
@@ -141,10 +145,27 @@ class StateTx {
     return c.getBase(key).current;
   }
 
+  /// 直接设定角色基础槽位数值（自动夹紧在 [0, max]），并返回设定后的当前值
+  int setBase(String key, int value, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return 0;
+    final b = c.getBase(key);
+    b.current = value.clamp(0, b.max).toInt();
+    state.touch();
+    return b.current;
+  }
+
   void abl(String key, int delta, {String? actor}) {
     final c = _resolveActor(actor);
     if (c == null) return;
     c.addAbl(key, delta);
+    state.touch();
+  }
+
+  void setAbl(String key, int value, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.setAbl(key, value);
     state.touch();
   }
 
@@ -365,6 +386,12 @@ class NodeBuilder extends EraNode {
   final EraNodeBuilder builder;
 
   const NodeBuilder(this.builder);
+}
+
+/// `NodeBuilder` 的极简语义别名：在 `Sequence` 中紧接 `Mutate` 后安全读取变更后的最新状态做 `switch` 分支。
+/// 示例：`Eval((ctx) => switch (ctx.sp) { > 250 => ..., _ => ... })`
+class Eval extends NodeBuilder {
+  const Eval(super.builder);
 }
 
 /// 状态变更节点

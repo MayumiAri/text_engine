@@ -81,4 +81,37 @@ void main() {
     expect(find.text('游戏库'), findsNothing);
     expect(find.textContaining('开始新旅程'), findsWidgets);
   });
+
+  testWidgets('Mobile narrow viewport (375x812) renders without overflow and opens swipe status drawer from bottom dock', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      const EraGameApp(initialGame: feiBaFenQianGame),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('飞爸坟前'), findsWidgets);
+
+    // 进入主场景，渲染包含多条 BarSpan 数值条的终端与移动端底部拇指交互区
+    await tester.tap(find.textContaining('开始新旅程').first);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('状态'), findsOneWidget);
+    expect(find.text('存档'), findsOneWidget);
+    expect(find.text('发送'), findsOneWidget);
+
+    // 点击底部拇指区「状态」打开右侧滑出抽屉
+    await tester.tap(find.text('状态'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('角色与属性'), findsOneWidget);
+    expect(find.textContaining('张顺飞'), findsWidgets);
+  });
 }

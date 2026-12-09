@@ -10,8 +10,13 @@ import 'theme.dart';
 /// 侧边角色状态与背包面板（宽屏固定右侧栏，窄屏复用为可展开抽屉）。
 class StatusSidebar extends StatefulWidget {
   final EraEngine engine;
+  final double width;
 
-  const StatusSidebar({super.key, required this.engine});
+  const StatusSidebar({
+    super.key,
+    required this.engine,
+    this.width = 320,
+  });
 
   @override
   State<StatusSidebar> createState() => _StatusSidebarState();
@@ -56,7 +61,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
     final locationName = widget.engine.locationName;
 
     return Container(
-      width: 320,
+      width: widget.width,
       decoration: const BoxDecoration(
         color: ConsolePalette.panel,
         border: Border(
@@ -74,6 +79,8 @@ class _StatusSidebarState extends State<StatusSidebar> {
               children: [
                 Text(
                   locationName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: ConsolePalette.textPrimary,
                     fontSize: 15,
@@ -83,6 +90,8 @@ class _StatusSidebarState extends State<StatusSidebar> {
                 const SizedBox(height: 4),
                 Text(
                   '第 ${state.day} 天 · ${state.timeSlotName} · 资金 \$${state.money}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: ConsolePalette.textMuted,
                     fontSize: 12.5,
@@ -142,10 +151,11 @@ class _StatusSidebarState extends State<StatusSidebar> {
     final active = _activeTab == index;
     return Expanded(
       child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
         onTap: () => setState(() => _activeTab = index),
         borderRadius: BorderRadius.circular(5),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: 7),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? ConsolePalette.panelElevated : Colors.transparent,
@@ -153,6 +163,8 @@ class _StatusSidebarState extends State<StatusSidebar> {
           ),
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: active ? FontWeight.w600 : FontWeight.w400,

@@ -329,6 +329,59 @@ void main() {
 
       engine.dispose();
     });
+
+    test('Eval evaluates switch branches against post-Mutate state in FeiBaFenQianModule', () async {
+      final engine = EraEngine();
+      engine.registerModuleFactory(feiBaFenQianGame.createModule);
+      await engine.start(skipTitle: true);
+
+      // 初始气力 500：执行 [003] 干飞马 扣除 250 气力 -> 剩余 250，不满足 > 250，应命中「哎哟，我肚肚好疼哦!」
+      expect(engine.base('气力'), equals(500));
+      engine.sendInput(3);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.base('气力'), equals(250));
+      expect(engine.buffer.toPlainText(), contains('哎哟，我肚肚好疼哦!'));
+
+      // 提高上限并补满气力到 600、体力到 600 后再执行 [003]：扣除后剩 350 > 250，应命中干飞马分支
+      engine.state.master.getBase('气力')
+        ..max = 600
+        ..current = 600;
+      engine.state.master.getBase('体力').current = 600;
+      engine.sendInput(3);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.base('气力'), equals(350));
+      expect(engine.buffer.toPlainText(), contains('张顺飞在公交车上干飞马'));
+
+      engine.dispose();
+    });
+
+    test('EraContext and StateTx expose symmetrical generic read/write primitives', () async {
+      final engine = EraEngine();
+      engine.registerModuleFactory(starterTemplateGame.createModule);
+      await engine.start(skipTitle: true);
+
+      expect(engine.baseMax('体力'), equals(600));
+      expect(engine.targetBaseMax('好感度'), equals(200));
+
+      await engine.runNode(
+        Sequence([
+          Mutate((tx) => tx
+            ..setBase('体力', 420)
+            ..setAbl('探索', 7)),
+          Eval(
+            (ctx) => Narrate(
+              'hp=${ctx.base('体力')}/${ctx.baseMax('体力')}, explore=${ctx.abl('探索')}',
+            ),
+          ),
+        ]),
+      );
+
+      expect(engine.base('体力'), equals(420));
+      expect(engine.abl('探索'), equals(7));
+      expect(engine.buffer.toPlainText(), contains('hp=420/600, explore=7'));
+
+      engine.dispose();
+    });
   });
 
   group('EraEngine end-to-end declarative scenes, stories, events & saves', () {

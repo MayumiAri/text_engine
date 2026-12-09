@@ -151,23 +151,27 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
     final canSaveCurrent = widget.engine.state.characters.isNotEmpty;
 
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640, maxHeight: 580),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // 顶部标题与关闭
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    '存档管理与导入导出',
-                    style: TextStyle(
-                      color: ConsolePalette.textPrimary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
+                  const Expanded(
+                    child: Text(
+                      '存档管理与导入导出',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ConsolePalette.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -239,6 +243,7 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
     final active = _tab == index;
     return Expanded(
       child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
         onTap: () => setState(() => _tab = index),
         borderRadius: BorderRadius.circular(5),
         child: Container(
@@ -271,82 +276,107 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
       ...SaveManager.defaultManualSlots,
     ];
 
-    return ListView.separated(
-      itemCount: slotIds.length,
-      separatorBuilder: (_, __) =>
-          const Divider(height: 1, color: ConsolePalette.border),
-      itemBuilder: (context, index) {
-        final slotId = slotIds[index];
-        final isAuto = slotId == SaveManager.autoSaveSlotId;
-        final record = _slots[slotId];
-        final label = isAuto ? '自动存档' : '槽位 $index';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackActions = constraints.maxWidth < 460;
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            children: [
-              Expanded(
+        return ListView.separated(
+          itemCount: slotIds.length,
+          separatorBuilder: (context, index) =>
+              const Divider(height: 1, color: ConsolePalette.border),
+          itemBuilder: (context, index) {
+            final slotId = slotIds[index];
+            final isAuto = slotId == SaveManager.autoSaveSlotId;
+            final record = _slots[slotId];
+            final label = isAuto ? '自动存档' : '槽位 $index';
+
+            final info = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  record != null
+                      ? '$label · ${record.meta.title}'
+                      : '$label · 空槽位',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: record != null
+                        ? ConsolePalette.textPrimary
+                        : ConsolePalette.textMuted,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  record != null
+                      ? '${record.meta.masterName} · 第 ${record.meta.day} 天 ${record.meta.timeSlotName} · 资金 \$${record.meta.money} · 回合 ${record.meta.turnCount}'
+                      : (stackActions ? '点击下方「保存」写入当前进度' : '点击右侧「保存」写入当前进度'),
+                  style: const TextStyle(
+                    color: ConsolePalette.textMuted,
+                    fontSize: 12,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            );
+
+            final actions = Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (!isAuto)
+                  OutlinedButton(
+                    style: _compactButtonStyle(accent: true),
+                    onPressed:
+                        canSaveCurrent ? () => _handleSave(slotId) : null,
+                    child: const Text('保存'),
+                  ),
+                if (record != null) ...[
+                  OutlinedButton(
+                    style: _compactButtonStyle(),
+                    onPressed: () => _handleLoad(slotId),
+                    child: const Text('读取'),
+                  ),
+                  OutlinedButton(
+                    style: _compactButtonStyle(),
+                    onPressed: () => _exportSlotToText(slotId),
+                    child: const Text('导出'),
+                  ),
+                  OutlinedButton(
+                    style: _compactButtonStyle(danger: true),
+                    onPressed: () => _handleDelete(slotId),
+                    child: const Text('删除'),
+                  ),
+                ],
+              ],
+            );
+
+            if (stackActions) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      record != null
-                          ? '$label · ${record.meta.title}'
-                          : '$label · 空槽位',
-                      style: TextStyle(
-                        color: record != null
-                            ? ConsolePalette.textPrimary
-                            : ConsolePalette.textMuted,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      record != null
-                          ? '${record.meta.masterName} · 第 ${record.meta.day} 天 ${record.meta.timeSlotName} · 资金 \$${record.meta.money} · 回合 ${record.meta.turnCount}'
-                          : '点击右侧「保存」写入当前进度',
-                      style: const TextStyle(
-                        color: ConsolePalette.textMuted,
-                        fontSize: 12,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
+                    info,
+                    const SizedBox(height: 10),
+                    actions,
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Wrap(
-                spacing: 6,
+              );
+            }
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
                 children: [
-                  if (!isAuto)
-                    OutlinedButton(
-                      style: _compactButtonStyle(accent: true),
-                      onPressed:
-                          canSaveCurrent ? () => _handleSave(slotId) : null,
-                      child: const Text('保存'),
-                    ),
-                  if (record != null) ...[
-                    OutlinedButton(
-                      style: _compactButtonStyle(),
-                      onPressed: () => _handleLoad(slotId),
-                      child: const Text('读取'),
-                    ),
-                    OutlinedButton(
-                      style: _compactButtonStyle(),
-                      onPressed: () => _exportSlotToText(slotId),
-                      child: const Text('导出'),
-                    ),
-                    OutlinedButton(
-                      style: _compactButtonStyle(danger: true),
-                      onPressed: () => _handleDelete(slotId),
-                      child: const Text('删除'),
-                    ),
-                  ],
+                  Expanded(child: info),
+                  const SizedBox(width: 8),
+                  actions,
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -410,44 +440,60 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            const Text(
-              '导入并写入槽位：',
-              style: TextStyle(color: ConsolePalette.textMuted, fontSize: 12.5),
-            ),
-            const SizedBox(width: 8),
-            DropdownButton<String>(
-              value: _importTargetSlot,
-              dropdownColor: ConsolePalette.panelElevated,
-              style: const TextStyle(
-                  color: ConsolePalette.textPrimary, fontSize: 12.5),
-              underline: Container(height: 1, color: ConsolePalette.border),
-              items: SaveManager.defaultManualSlots
-                  .map(
-                    (id) => DropdownMenuItem<String>(
-                      value: id,
-                      child: Text(id),
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    '写入槽位：',
+                    style: TextStyle(
+                      color: ConsolePalette.textMuted,
+                      fontSize: 12.5,
                     ),
-                  )
-                  .toList(),
-              onChanged: (val) {
-                if (val != null) setState(() => _importTargetSlot = val);
-              },
-            ),
-            const Spacer(),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: ConsolePalette.accent,
-                foregroundColor: ConsolePalette.canvas,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
+                  ),
+                  const SizedBox(width: 6),
+                  DropdownButton<String>(
+                    value: _importTargetSlot,
+                    dropdownColor: ConsolePalette.panelElevated,
+                    style: const TextStyle(
+                      color: ConsolePalette.textPrimary,
+                      fontSize: 12.5,
+                    ),
+                    underline: Container(height: 1, color: ConsolePalette.border),
+                    items: SaveManager.defaultManualSlots
+                        .map(
+                          (id) => DropdownMenuItem<String>(
+                            value: id,
+                            child: Text(id),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) setState(() => _importTargetSlot = val);
+                    },
+                  ),
+                ],
               ),
-              onPressed: _importAndLoad,
-              child: const Text('校验并载入存档'),
-            ),
-          ],
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ConsolePalette.accent,
+                  foregroundColor: ConsolePalette.canvas,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+                onPressed: _importAndLoad,
+                child: const Text('校验并载入存档'),
+              ),
+            ],
+          ),
         ),
       ],
     );

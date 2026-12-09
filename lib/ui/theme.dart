@@ -61,6 +61,15 @@ class ConsolePalette {
   }
 }
 
+/// 统一的按钮悬停手型指针策略：可用状态显示点击手型，禁用状态退回默认指针。
+WidgetStateProperty<MouseCursor?> _pointerCursor() {
+  return WidgetStateProperty.resolveWith<MouseCursor?>(
+    (states) => states.contains(WidgetState.disabled)
+        ? SystemMouseCursors.basic
+        : SystemMouseCursors.click,
+  );
+}
+
 ThemeData buildConsoleTheme() {
   const colorScheme = ColorScheme.dark(
     primary: ConsolePalette.accent,
@@ -71,12 +80,31 @@ ThemeData buildConsoleTheme() {
     onSurface: ConsolePalette.textPrimary,
   );
 
+  final cursorStyle = ButtonStyle(mouseCursor: _pointerCursor());
+
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: ConsolePalette.canvas,
     dividerColor: ConsolePalette.border,
+    textButtonTheme: TextButtonThemeData(style: cursorStyle),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: cursorStyle),
+    filledButtonTheme: FilledButtonThemeData(style: cursorStyle),
+    elevatedButtonTheme: ElevatedButtonThemeData(style: cursorStyle),
+    iconButtonTheme: IconButtonThemeData(style: cursorStyle),
+    popupMenuTheme: PopupMenuThemeData(
+      color: ConsolePalette.panelElevated,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: ConsolePalette.border),
+      ),
+      textStyle: const TextStyle(
+        color: ConsolePalette.textPrimary,
+        fontSize: 13.5,
+      ),
+    ),
     appBarTheme: const AppBarTheme(
       backgroundColor: ConsolePalette.panel,
       foregroundColor: ConsolePalette.textPrimary,

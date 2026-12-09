@@ -9,10 +9,20 @@ import 'theme.dart';
 
 /// 现代 ERA 文字控制台视图：
 /// 顶部/主体为富文本终端流，下方集成分类快捷指令栏与经典命令行编号输入框。
+/// 在移动窄屏模式下自动切换为拇指优先的底部交互区与自适应数值进度条，确保零横向溢出。
 class ConsoleView extends StatefulWidget {
   final EraEngine engine;
+  final bool isCompact;
+  final VoidCallback? onOpenStatusDrawer;
+  final VoidCallback? onOpenSaveDialog;
 
-  const ConsoleView({super.key, required this.engine});
+  const ConsoleView({
+    super.key,
+    required this.engine,
+    this.isCompact = false,
+    this.onOpenStatusDrawer,
+    this.onOpenSaveDialog,
+  });
 
   @override
   State<ConsoleView> createState() => _ConsoleViewState();
@@ -24,6 +34,7 @@ class _ConsoleViewState extends State<ConsoleView> {
   final FocusNode _inputFocusNode = FocusNode();
 
   String _selectedCategory = '全部';
+  bool _quickActionsExpanded = true;
 
   @override
   void initState() {
@@ -81,14 +92,18 @@ class _ConsoleViewState extends State<ConsoleView> {
     if (widget.engine.isWaitingAnyKey) {
       _inputController.clear();
       widget.engine.sendInput('__continue__');
-      _inputFocusNode.requestFocus();
+      if (!widget.isCompact) {
+        _inputFocusNode.requestFocus();
+      }
       return;
     }
     if (trimmed.isEmpty) return;
     _inputController.clear();
     final parsed = int.tryParse(trimmed);
     widget.engine.sendInput(parsed ?? trimmed);
-    _inputFocusNode.requestFocus();
+    if (!widget.isCompact) {
+      _inputFocusNode.requestFocus();
+    }
   }
 
   @override
@@ -109,20 +124,25 @@ class _ConsoleViewState extends State<ConsoleView> {
         children: [
           // 1. 富文本终端滚动流
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: widget.engine.isWaitingAnyKey
-                  ? () => widget.engine.sendInput('__continue__')
-                  : null,
-              child: SelectionArea(
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 20,
+            child: MouseRegion(
+              cursor: widget.engine.isWaitingAnyKey
+                  ? SystemMouseCursors.click
+                  : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: widget.engine.isWaitingAnyKey
+                    ? () => widget.engine.sendInput('__continue__')
+                    : null,
+                child: SelectionArea(
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: widget.isCompact ? 14 : 24,
+                      vertical: widget.isCompact ? 14 : 20,
+                    ),
+                    itemCount: lines.length,
+                    itemBuilder: (context, index) => _buildLine(lines[index]),
                   ),
-                  itemCount: lines.length,
-                  itemBuilder: (context, index) => _buildLine(lines[index]),
                 ),
               ),
             ),
@@ -130,94 +150,154 @@ class _ConsoleViewState extends State<ConsoleView> {
 
           // 2. 等待按键继续提示条（仅在 waitAnyKey 模式下出现）
           if (widget.engine.isWaitingAnyKey)
-            InkWell(
-              onTap: () => widget.engine.sendInput('__continue__'),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                decoration: const BoxDecoration(
-                  color: ConsolePalette.panelElevated,
-                  border: Border(
-                    top: BorderSide(color: ConsolePalette.border),
+            Material(
+              color: ConsolePalette.panelElevated,
+              child: InkWell(
+                mouseCursor: SystemMouseCursors.click,
+                onTap: () => widget.engine.sendInput('__continue__'),
+                child: Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.isCompact ? 16 : 20,
+                    vertical: widget.isCompact ? 13 : 10,
                   ),
-                ),
-                child: Text(
-                  '${widget.engine.inputPrompt}（点击此处或按回车）',
-                  style: const TextStyle(
-                    color: ConsolePalette.accent,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: ConsolePalette.border),
+                    ),
+                  ),
+                  child: Text(
+                    '${widget.engine.inputPrompt}（点击此处或按回车）',
+                    style: const TextStyle(
+                      color: ConsolePalette.accent,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
             ),
 
-          // 3. 分类快捷指令栏（仅在非等待按键且有可用快捷动作时显示）
+          // 3. 分类快捷指令栏（底部拇指主交互区）
           if (!widget.engine.isWaitingAnyKey && quickActions.isNotEmpty)
             _buildQuickActionBar(categories, activeCategory, filteredActions),
 
-          // 4. 经典底部命令行输入行
-          Container(
-            decoration: const BoxDecoration(
-              color: ConsolePalette.panel,
-              border: Border(
-                top: BorderSide(color: ConsolePalette.border),
+          // 4. 底部命令行输入行与移动端拇指快捷按钮
+          _buildBottomCommandBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomCommandBar() {
+    final compact = widget.isCompact;
+    final buttonHeight = compact ? 40.0 : 36.0;
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: ConsolePalette.panel,
+        border: Border(
+          top: BorderSide(color: ConsolePalette.border),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 16,
+            vertical: compact ? 8 : 8,
+          ),
+          child: Row(
+            children: [
+              const Text(
+                '> ',
+                style: TextStyle(
+                  color: ConsolePalette.accent,
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                ),
               ),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                const Text(
-                  '> ',
-                  style: TextStyle(
-                    color: ConsolePalette.accent,
+              Expanded(
+                child: TextField(
+                  controller: _inputController,
+                  focusNode: _inputFocusNode,
+                  style: const TextStyle(
+                    color: ConsolePalette.textPrimary,
                     fontFamily: 'monospace',
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
+                    fontSize: 14,
                   ),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _inputController,
-                    focusNode: _inputFocusNode,
-                    style: const TextStyle(
-                      color: ConsolePalette.textPrimary,
-                      fontFamily: 'monospace',
-                      fontSize: 14,
+                  decoration: InputDecoration(
+                    hintText: compact ? '输入编号或指令...' : widget.engine.inputPrompt,
+                    hintStyle: const TextStyle(
+                      color: ConsolePalette.textMuted,
+                      fontSize: 13,
                     ),
-                    decoration: InputDecoration(
-                      hintText: widget.engine.inputPrompt,
-                      hintStyle: const TextStyle(
-                        color: ConsolePalette.textMuted,
-                        fontSize: 13,
-                      ),
-                      border: InputBorder.none,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    ),
-                    onSubmitted: _submitInput,
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
                   ),
+                  onSubmitted: _submitInput,
                 ),
-                const SizedBox(width: 8),
+              ),
+              const SizedBox(width: 6),
+              if (compact && widget.onOpenStatusDrawer != null) ...[
                 SizedBox(
-                  height: 36,
+                  height: buttonHeight,
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: ConsolePalette.accent,
+                      foregroundColor: ConsolePalette.textBody,
                       side: const BorderSide(color: ConsolePalette.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: Size(44, buttonHeight),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(6),
                       ),
                     ),
-                    onPressed: () => _submitInput(_inputController.text),
-                    child: const Text('发送', style: TextStyle(fontSize: 13)),
+                    onPressed: widget.onOpenStatusDrawer,
+                    child: const Text('状态', style: TextStyle(fontSize: 12.5)),
                   ),
                 ),
+                const SizedBox(width: 6),
               ],
-            ),
+              if (compact && widget.onOpenSaveDialog != null) ...[
+                SizedBox(
+                  height: buttonHeight,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ConsolePalette.textBody,
+                      side: const BorderSide(color: ConsolePalette.border),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: Size(44, buttonHeight),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    onPressed: widget.onOpenSaveDialog,
+                    child: const Text('存档', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              SizedBox(
+                height: buttonHeight,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ConsolePalette.accent,
+                    side: const BorderSide(color: ConsolePalette.border),
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
+                    minimumSize: Size(44, buttonHeight),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  onPressed: () => _submitInput(_inputController.text),
+                  child: const Text('发送', style: TextStyle(fontSize: 13)),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -235,6 +315,57 @@ class _ConsoleViewState extends State<ConsoleView> {
     String activeCategory,
     List<QuickActionItem> filteredActions,
   ) {
+    final compact = widget.isCompact;
+    final showCategoryRow = categories.length > 2 || compact;
+
+    final actionWrap = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: filteredActions.map((action) {
+        final button = OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: action.isPrimary
+                ? ConsolePalette.canvas
+                : ConsolePalette.textPrimary,
+            backgroundColor: action.isPrimary
+                ? ConsolePalette.accent
+                : ConsolePalette.panelElevated,
+            side: BorderSide(
+              color: action.isPrimary
+                  ? ConsolePalette.accent
+                  : ConsolePalette.border,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 12 : 12,
+              vertical: compact ? 9 : 8,
+            ),
+            minimumSize: Size(0, compact ? 40 : 36),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(6),
+            ),
+          ),
+          onPressed: action.enabled
+              ? () => widget.engine.sendInput(action.inputValue)
+              : null,
+          child: Text(
+            action.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontFamily: 'monospace',
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        );
+
+        if (action.subtitle != null && action.subtitle!.isNotEmpty) {
+          return Tooltip(message: action.subtitle!, child: button);
+        }
+        return button;
+      }).toList(),
+    );
+
     return Container(
       width: double.infinity,
       decoration: const BoxDecoration(
@@ -243,106 +374,120 @@ class _ConsoleViewState extends State<ConsoleView> {
           top: BorderSide(color: ConsolePalette.border),
         ),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 12 : 16,
+        compact ? 8 : 10,
+        compact ? 12 : 16,
+        compact ? 8 : 10,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (categories.length > 2)
+          if (showCategoryRow)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: categories.map((cat) {
-                    final selected = cat == activeCategory;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: InkWell(
-                        onTap: () => setState(() => _selectedCategory = cat),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? ConsolePalette.panelElevated
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: selected
-                                  ? ConsolePalette.accent
-                                  : Colors.transparent,
+              padding: EdgeInsets.only(
+                bottom: (!compact || _quickActionsExpanded) ? 8 : 0,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: categories.length > 2
+                        ? SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: categories.map((cat) {
+                                final selected = cat == activeCategory;
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: InkWell(
+                                    mouseCursor: SystemMouseCursors.click,
+                                    onTap: () => setState(() {
+                                      _selectedCategory = cat;
+                                      _quickActionsExpanded = true;
+                                    }),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: compact ? 6 : 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? ConsolePalette.panelElevated
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: selected
+                                              ? ConsolePalette.accent
+                                              : Colors.transparent,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        cat,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: selected
+                                              ? ConsolePalette.accent
+                                              : ConsolePalette.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
-                          ),
-                          child: Text(
-                            cat,
-                            style: TextStyle(
+                          )
+                        : Text(
+                            '快捷操作 (${filteredActions.length})',
+                            style: const TextStyle(
+                              color: ConsolePalette.textMuted,
                               fontSize: 12,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: selected
-                                  ? ConsolePalette.accent
-                                  : ConsolePalette.textMuted,
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
+                          ),
+                  ),
+                  if (compact) ...[
+                    const SizedBox(width: 8),
+                    InkWell(
+                      mouseCursor: SystemMouseCursors.click,
+                      onTap: () => setState(
+                        () => _quickActionsExpanded = !_quickActionsExpanded,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        child: Text(
+                          _quickActionsExpanded ? '收起' : '展开',
+                          style: const TextStyle(
+                            color: ConsolePalette.textMuted,
+                            fontSize: 12,
                           ),
                         ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          if (!compact)
+            actionWrap
+          else if (_quickActionsExpanded)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 152),
+              child: SingleChildScrollView(
+                child: SizedBox(
+                  width: double.infinity,
+                  child: actionWrap,
                 ),
               ),
             ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: filteredActions.map((action) {
-              final button = OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: action.isPrimary
-                      ? ConsolePalette.canvas
-                      : ConsolePalette.textPrimary,
-                  backgroundColor: action.isPrimary
-                      ? ConsolePalette.accent
-                      : ConsolePalette.panelElevated,
-                  side: BorderSide(
-                    color: action.isPrimary
-                        ? ConsolePalette.accent
-                        : ConsolePalette.border,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  minimumSize: const Size(0, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-                onPressed: action.enabled
-                    ? () => widget.engine.sendInput(action.inputValue)
-                    : null,
-                child: Text(
-                  action.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              );
-
-              if (action.subtitle != null && action.subtitle!.isNotEmpty) {
-                return Tooltip(message: action.subtitle!, child: button);
-              }
-              return button;
-            }).toList(),
-          ),
         ],
       ),
     );
@@ -353,10 +498,13 @@ class _ConsoleViewState extends State<ConsoleView> {
       return const SizedBox(height: 10);
     }
 
-    // 独占整行的片段直接渲染（分割线 / 提示块）
-    if (line.length == 1 && (line.first is DividerSpan || line.first is CalloutSpan)) {
+    // 独占整行的片段直接按全宽渲染（分割线 / 提示块 / 数值进度条），避免窄屏下横向溢出
+    if (line.length == 1 &&
+        (line.first is DividerSpan ||
+            line.first is CalloutSpan ||
+            line.first is BarSpan)) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
+        padding: EdgeInsets.symmetric(vertical: line.first is BarSpan ? 3.5 : 6),
         child: _buildSpan(line.first),
       );
     }
@@ -405,12 +553,18 @@ class _ConsoleViewState extends State<ConsoleView> {
           : ConsolePalette.textMuted;
 
       final btn = InkWell(
+        mouseCursor: span.enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
         onTap: span.enabled ? () => widget.engine.sendInput(span.value) : null,
         hoverColor: ConsolePalette.panelElevated,
         borderRadius: BorderRadius.circular(5),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          margin: const EdgeInsets.only(right: 8, top: 1, bottom: 1),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.isCompact ? 10 : 8,
+            vertical: widget.isCompact ? 6 : 3,
+          ),
+          margin: const EdgeInsets.only(right: 8, top: 2, bottom: 2),
           decoration: BoxDecoration(
             color: span.enabled
                 ? ConsolePalette.panel
@@ -442,49 +596,7 @@ class _ConsoleViewState extends State<ConsoleView> {
     }
 
     if (span is BarSpan) {
-      final ratio = span.max > 0
-          ? (span.current / span.max).clamp(0.0, 1.0)
-          : 0.0;
-      final filled = (ratio * span.length).round();
-      final empty = span.length - filled;
-      final filledColor = ConsolePalette.fromEngineColor(
-        span.filledColor,
-        fallback: ConsolePalette.emerald,
-      );
-
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 112,
-            child: Text(
-              span.label,
-              overflow: TextOverflow.ellipsis,
-              style: defaultStyle.copyWith(color: ConsolePalette.textMuted),
-            ),
-          ),
-          Text('[', style: defaultStyle.copyWith(color: ConsolePalette.textMuted)),
-          Text(
-            '█' * filled,
-            style: defaultStyle.copyWith(color: filledColor),
-          ),
-          Text(
-            '░' * empty,
-            style: defaultStyle.copyWith(color: ConsolePalette.border),
-          ),
-          Text(']', style: defaultStyle.copyWith(color: ConsolePalette.textMuted)),
-          if (span.showValues) ...[
-            const SizedBox(width: 8),
-            Text(
-              '${span.current}/${span.max}',
-              style: defaultStyle.copyWith(
-                color: ConsolePalette.textPrimary,
-                fontSize: 13,
-              ),
-            ),
-          ],
-        ],
-      );
+      return _buildBarSpan(span, defaultStyle);
     }
 
     if (span is DividerSpan) {
@@ -556,5 +668,130 @@ class _ConsoleViewState extends State<ConsoleView> {
     }
 
     return const SizedBox.shrink();
+  }
+
+  /// 响应式数值进度条：
+  /// 窄屏（< 460px）自动切换为弹性 LinearProgressIndicator，彻底消除固定 ASCII 字符宽度溢出；
+  /// 宽屏保留经典终端方块进度条并受安全约束保护。
+  Widget _buildBarSpan(BarSpan span, TextStyle defaultStyle) {
+    final ratio = span.max > 0
+        ? (span.current / span.max).clamp(0.0, 1.0)
+        : 0.0;
+    final filledColor = ConsolePalette.fromEngineColor(
+      span.filledColor,
+      fallback: ConsolePalette.emerald,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 600.0;
+        final useResponsiveBar = widget.isCompact || maxW < 460;
+
+        if (useResponsiveBar) {
+          return Row(
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: 72,
+                  maxWidth: maxW < 340 ? 84 : 104,
+                ),
+                child: Text(
+                  span.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: defaultStyle.copyWith(
+                    color: ConsolePalette.textMuted,
+                    fontSize: 13,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 7,
+                    backgroundColor: ConsolePalette.panelElevated,
+                    valueColor: AlwaysStoppedAnimation<Color>(filledColor),
+                  ),
+                ),
+              ),
+              if (span.showValues) ...[
+                const SizedBox(width: 10),
+                Text(
+                  '${span.current}/${span.max}',
+                  style: defaultStyle.copyWith(
+                    color: ConsolePalette.textPrimary,
+                    fontSize: 12.5,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ],
+          );
+        }
+
+        final filled = (ratio * span.length).round();
+        final empty = span.length - filled;
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 112,
+              child: Text(
+                span.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: defaultStyle.copyWith(color: ConsolePalette.textMuted),
+              ),
+            ),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '[',
+                      style: defaultStyle.copyWith(
+                        color: ConsolePalette.textMuted,
+                      ),
+                    ),
+                    Text(
+                      '█' * filled,
+                      style: defaultStyle.copyWith(color: filledColor),
+                    ),
+                    Text(
+                      '░' * empty,
+                      style: defaultStyle.copyWith(color: ConsolePalette.border),
+                    ),
+                    Text(
+                      ']',
+                      style: defaultStyle.copyWith(
+                        color: ConsolePalette.textMuted,
+                      ),
+                    ),
+                    if (span.showValues) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '${span.current}/${span.max}',
+                        style: defaultStyle.copyWith(
+                          color: ConsolePalette.textPrimary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
