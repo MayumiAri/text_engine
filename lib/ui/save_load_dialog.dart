@@ -276,6 +276,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
       ...SaveManager.defaultManualSlots,
     ];
 
+    final ui = widget.engine.registry.uiConfig;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final stackActions = constraints.maxWidth < 460;
@@ -289,6 +291,9 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
             final isAuto = slotId == SaveManager.autoSaveSlotId;
             final record = _slots[slotId];
             final label = isAuto ? '自动存档' : '槽位 $index';
+            final moneyText = (record != null && ui.showCurrency)
+                ? ' · ${ui.formatMoneyWithLabel(record.meta.money)}'
+                : '';
 
             final info = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,7 +315,7 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
                 const SizedBox(height: 3),
                 Text(
                   record != null
-                      ? '${record.meta.masterName} · 第 ${record.meta.day} 天 ${record.meta.timeSlotName} · 资金 \$${record.meta.money} · 回合 ${record.meta.turnCount}'
+                      ? '${record.meta.masterName} · 第 ${record.meta.day} 天 ${record.meta.timeSlotName}$moneyText · 回合 ${record.meta.turnCount}'
                       : (stackActions ? '点击下方「保存」写入当前进度' : '点击右侧「保存」写入当前进度'),
                   style: const TextStyle(
                     color: ConsolePalette.textMuted,

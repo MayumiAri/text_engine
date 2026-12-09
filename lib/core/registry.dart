@@ -3,6 +3,7 @@ import 'era_node.dart';
 import 'event_system.dart';
 import 'game_state.dart';
 import 'item_system.dart';
+import 'ui_config.dart';
 
 /// 游戏元信息
 class GameMeta {
@@ -62,10 +63,11 @@ class InitialStateConfig {
   }
 }
 
-/// 统一内容注册中心
+/// 统一内容注册中心：汇总单个游戏模组注册的元信息、初始状态、UI 配置、地点、角色、指令、物品、商店、事件与剧情。
 class EngineRegistry {
   GameMeta meta = const GameMeta();
   InitialStateConfig initialState = const InitialStateConfig();
+  GameUiConfig uiConfig = const GameUiConfig();
 
   final Map<String, LocationDefinition> _locations =
       <String, LocationDefinition>{};
@@ -146,6 +148,7 @@ class EngineRegistry {
   void clear() {
     meta = const GameMeta();
     initialState = const InitialStateConfig();
+    uiConfig = const GameUiConfig();
     _locations.clear();
     _characterTemplates.clear();
     _commands.clear();

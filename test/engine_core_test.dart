@@ -174,6 +174,100 @@ class _HotReloadProbeModule extends EraModule {
   }
 }
 
+/// 自定义主场景测试桩：演示完全接管主界面并组合内核基础组件
+class _CustomHudMainScene extends EraScene {
+  @override
+  String get id => 'custom_hud_main';
+
+  @override
+  EraNode build(EraContext ctx) {
+    return Sequence([
+      SectionHeader('自定义接管主界面 · ${ctx.locationName}'),
+      BaseMeter(
+        label: '护盾值',
+        baseKey: '护盾',
+        color: EngineColor.cyan,
+        visibleWhen: (c) => c.base('护盾') < c.baseMax('护盾'),
+      ),
+      BaseMeter(
+        label: '电量',
+        baseKey: '电量',
+        color: EngineColor.amber,
+      ),
+      Narrate('余额：${ctx.formatMoney()}'),
+      const CommandButtonGroup(),
+      const SystemNavBar(),
+    ]);
+  }
+}
+
+/// 测试自定义 GameUiConfig（自定义货币、子系统开关、自定义主场景接管与热切换）
+class _CustomUiConfigModule extends EraModule {
+  final bool useCustomMainScene;
+
+  _CustomUiConfigModule({required this.useCustomMainScene});
+
+  @override
+  String get id => 'custom_ui_probe';
+
+  @override
+  String get name => '自定义配置测试模组';
+
+  @override
+  void onRegister(EraEngine engine) {
+    final reg = engine.registry;
+    reg.meta = const GameMeta(
+      id: 'custom_ui_probe',
+      title: '赛博自定义测试',
+    );
+    reg.uiConfig = GameUiConfig(
+      currencyLabel: '信用点',
+      currencySymbol: '',
+      currencySuffix: ' Cr',
+      enableTravel: false,
+      enableShop: false,
+      enableInventory: false,
+      enableCharacterSheet: true,
+      enableSave: false,
+      baseColors: const <String, EngineColor>{
+        '电量': EngineColor.amber,
+      },
+      mainSceneFactory: useCustomMainScene ? () => _CustomHudMainScene() : null,
+    );
+    reg.initialState = const InitialStateConfig(
+      money: 480,
+      startLocationId: 'dock',
+      masterId: 'pilot',
+      timeSlotNames: <String>['白班', '夜班'],
+    );
+    reg.registerLocation(
+      const LocationDefinition(
+        id: 'dock',
+        name: '零号机库',
+        description: '测试机库',
+      ),
+    );
+    reg.registerCharacter(
+      Character(
+        id: 'pilot',
+        name: '驾驶员',
+        bases: <String, CharacterBase>{
+          '护盾': CharacterBase(current: 100, max: 100),
+          '电量': CharacterBase(current: 80, max: 100),
+        },
+      ),
+    );
+    reg.registerCommand(
+      EraCommand(
+        id: 1,
+        name: '开机自检',
+        category: '系统',
+        body: (_) => Mutate((tx) => tx.base('护盾', -30)),
+      ),
+    );
+  }
+}
+
 void main() {
   group('TextBuffer', () {
     test('batching coalesces notifications and maxLines trims overflow', () {
@@ -335,19 +429,19 @@ void main() {
       engine.registerModuleFactory(feiBaFenQianGame.createModule);
       await engine.start(skipTitle: true);
 
-      // 初始气力 500：执行 [003] 干飞马 扣除 250 气力 -> 剩余 250，不满足 > 250，应命中「哎哟，我肚肚好疼哦!」
+      // 初始气力 500：执行 [004] 干飞马 扣除 250 气力 -> 剩余 250，不满足 > 250，应命中「哎哟，我肚肚好疼哦!」
       expect(engine.base('气力'), equals(500));
-      engine.sendInput(3);
+      engine.sendInput(4);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.base('气力'), equals(250));
       expect(engine.buffer.toPlainText(), contains('哎哟，我肚肚好疼哦!'));
 
-      // 提高上限并补满气力到 600、体力到 600 后再执行 [003]：扣除后剩 350 > 250，应命中干飞马分支
+      // 提高上限并补满气力到 600、体力到 600 后再执行 [004]：扣除后剩 350 > 250，应命中干飞马分支
       engine.state.master.getBase('气力')
         ..max = 600
         ..current = 600;
       engine.state.master.getBase('体力').current = 600;
-      engine.sendInput(3);
+      engine.sendInput(4);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.base('气力'), equals(350));
       expect(engine.buffer.toPlainText(), contains('张顺飞在公交车上干飞马'));
@@ -682,6 +776,75 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.money, equals(moneyBefore + 90));
       expect(engine.turnCount, equals(1));
+
+      engine.dispose();
+    });
+  });
+
+  group('GameUiConfig, Composable HUD Nodes & Custom Scene Takeover', () {
+    test('Starport Chronicle hides sanity bar during daytime when full and reveals it on damage or at night', () async {
+      final engine = EraEngine();
+      engine.registerModuleFactory(starportChronicleGame.createModule);
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 初始清晨（timeSlot == 0）且理智满值 100/100：应隐藏「理智」状态条
+      expect(engine.registry.uiConfig.isBaseVisible(engine, engine.master, '理智'), isFalse);
+      expect(engine.buffer.toPlainText(), isNot(contains('理智')));
+
+      // 掉理智后刷新场景：应自动显现「理智」状态条
+      engine.master.getBase('理智').modify(-15);
+      engine.refreshCurrentScene();
+      expect(engine.registry.uiConfig.isBaseVisible(engine, engine.master, '理智'), isTrue);
+      expect(engine.buffer.toPlainText(), contains('理智'));
+
+      // 恢复满值并切至深夜（timeSlot == 3）：深夜应始终显示「理智」状态条
+      engine.master.getBase('理智').current = engine.master.getBase('理智').max;
+      engine.state.timeSlot = 3;
+      engine.refreshCurrentScene();
+      expect(engine.registry.uiConfig.isBaseVisible(engine, engine.master, '理智'), isTrue);
+      expect(engine.buffer.toPlainText(), contains('理智'));
+
+      engine.dispose();
+    });
+
+    test('GameUiConfig customizes currency, subsystem toggles, BaseMeter visibility, and hot-swaps custom mainSceneFactory', () async {
+      bool useCustomMain = true;
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _CustomUiConfigModule(useCustomMainScene: useCustomMain),
+      );
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 1. 应完全接管主场景并使用自定义货币格式
+      expect(engine.currentScene, isA<_CustomHudMainScene>());
+      expect(engine.registry.uiConfig.formatMoney(480), equals('480 Cr'));
+      expect(engine.registry.uiConfig.formatMoneyWithLabel(480), equals('信用点 480 Cr'));
+
+      final initialText = engine.buffer.toPlainText();
+      expect(initialText, contains('自定义接管主界面 · 零号机库'));
+      expect(initialText, contains('余额：480 Cr'));
+      expect(initialText, contains('电量'));
+      // 满护盾时 BaseMeter.visibleWhen 返回 false，应隐藏护盾条
+      expect(initialText, isNot(contains('护盾值')));
+      // 关闭的子系统入口不应渲染，仅保留已开启的 [904] 角色档案
+      expect(initialText, isNot(contains('[901]')));
+      expect(initialText, isNot(contains('[902]')));
+      expect(initialText, isNot(contains('[903]')));
+      expect(initialText, isNot(contains('[905]')));
+      expect(initialText, contains('[904]'));
+
+      // 2. 执行 [001] 扣除护盾后，护盾条应自动显现
+      engine.sendInput(1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.base('护盾'), equals(70));
+      expect(engine.buffer.toPlainText(), contains('护盾值'));
+
+      // 3. 热重载切回默认 MainHubScene 时，应即时切换主场景类型
+      useCustomMain = false;
+      engine.hotReload();
+      expect(engine.currentScene, isA<MainHubScene>());
 
       engine.dispose();
     });

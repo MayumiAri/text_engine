@@ -204,6 +204,10 @@ class EraEngine extends EraContext
       registry.getLocation(locationId)?.name ?? locationId;
 
   @override
+  String formatMoney([int? amount]) =>
+      registry.uiConfig.formatMoney(amount ?? money);
+
+  @override
   int equipmentBonus(String abilityKey, {String? actor}) {
     final c = switch (actor) {
       null || 'master' => state.master,
@@ -257,12 +261,24 @@ class EraEngine extends EraContext
     notifyListeners();
   }
 
+  /// 根据 `GameUiConfig.titleSceneFactory` 构造标题场景（未自定义时使用内置 [TitleScene]）。
+  EraScene createTitleScene() =>
+      registry.uiConfig.titleSceneFactory?.call() ?? TitleScene();
+
+  /// 根据 `GameUiConfig.mainSceneFactory` 构造主场景（未自定义时使用内置 [MainHubScene]）。
+  EraScene createMainScene() =>
+      registry.uiConfig.mainSceneFactory?.call() ?? MainHubScene();
+
   /// 开发期全自动热同步与重绘（由 GameSessionPage 在帧后安全触发或用户按 F5 手动调用）：
   /// 1. 清空注册表与事件总线，使用最新模组工厂重新 `onRegister`（绝不重复叠加监听）；
   /// 2. 智能同步最新角色名称/称谓/上限/新增同伴、时段名称与有效地点至运行中 `GameState`；
   /// 3. 若正停在剧情/指令中途菜单或开启「自动重放」，自动回滚至行动前断点并用最新代码重跑；
-  ///    否则安全重绘当前活跃场景并刷新按钮路由表与整页 UI。
+  ///    否则安全重绘当前活跃场景（若热重载切换了自定义主/标题场景工厂，一并刷新场景实例）。
   HotReloadReport hotReload({bool? autoReplay}) {
+    final prevScene = scenes.current;
+    final wasOnTitle = prevScene?.id == 'title' || prevScene is TitleScene;
+    final wasOnRootMain = scenes.depth == 1 && !wasOnTitle;
+
     if (_moduleFactories.isNotEmpty) {
       registry.clear();
       eventBus.clear();
@@ -282,7 +298,7 @@ class EraEngine extends EraContext
     final canReplayNow =
         _lastActionCheckpoint != null &&
         state.characters.isNotEmpty &&
-        scenes.current is! TitleScene;
+        !wasOnTitle;
 
     late final HotReloadMode mode;
     if (canReplayNow && (isMidActionInput || shouldAutoReplay)) {
@@ -290,6 +306,17 @@ class EraEngine extends EraContext
       unawaited(replayLastAction());
     } else if (_isWaitingSceneInput && scenes.current != null) {
       mode = HotReloadMode.sceneRedrawn;
+      if (wasOnRootMain) {
+        final nextMain = createMainScene();
+        if (nextMain.runtimeType != scenes.current.runtimeType) {
+          scenes.replaceTopSync(nextMain);
+        }
+      } else if (wasOnTitle) {
+        final nextTitle = createTitleScene();
+        if (nextTitle.runtimeType != scenes.current.runtimeType) {
+          scenes.replaceTopSync(nextTitle);
+        }
+      }
       buffer.clear();
       _activeSnapshot = runner.renderScene(scenes.current!, this);
     } else {
@@ -450,7 +477,7 @@ class EraEngine extends EraContext
     _syncLiveStateFromTemplates();
     state.touch();
     buffer.clear();
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
 
     unawaited(_runLoopWithAction(gen, cp));
     return true;
@@ -477,7 +504,7 @@ class EraEngine extends EraContext
     _lastActionCheckpoint = cp;
 
     buffer.clear();
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
     unawaited(_runLoopWithAction(gen, cp));
     notifyListeners();
     return true;
@@ -511,7 +538,7 @@ class EraEngine extends EraContext
     _lastActionCheckpoint = cp;
 
     buffer.clear();
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
     unawaited(_runLoopWithAction(gen, cp));
     notifyListeners();
     return true;
@@ -529,7 +556,7 @@ class EraEngine extends EraContext
     }
 
     buffer.clear();
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
     unawaited(
       _runLoop(
         gen,
@@ -569,10 +596,10 @@ class EraEngine extends EraContext
 
     if (skipTitle) {
       await _initializeNewGameState();
-      await scenes.resetTo(MainHubScene(), this);
+      await scenes.resetTo(createMainScene(), this);
       await _emitLifecycle(EngineLifecycleEvent.onGameStart);
     } else {
-      await scenes.resetTo(TitleScene(), this);
+      await scenes.resetTo(createTitleScene(), this);
     }
 
     unawaited(_runLoop(gen));
@@ -599,7 +626,7 @@ class EraEngine extends EraContext
       subtitle: '新旅程启程',
       color: EngineColor.accent,
     );
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
     await _emitLifecycle(EngineLifecycleEvent.onGameStart);
     await saveManager.autoSave(state: state, locationName: locationName);
     unawaited(_runLoop(gen));
@@ -625,7 +652,7 @@ class EraEngine extends EraContext
       title: '读档完成',
       tone: CalloutTone.success,
     );
-    await scenes.resetTo(MainHubScene(), this);
+    await scenes.resetTo(createMainScene(), this);
     await _emitLifecycle(EngineLifecycleEvent.onGameLoaded);
     unawaited(_runLoop(gen));
   }

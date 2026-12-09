@@ -600,6 +600,7 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
   @override
   Widget build(BuildContext context) {
     final state = widget.engine.state;
+    final ui = widget.engine.registry.uiConfig;
     final hasSession = state.characters.isNotEmpty;
 
     return Dialog(
@@ -644,7 +645,7 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                   child: ListView(
                     children: [
                       Text(
-                        '第 ${state.day} 天 · ${state.timeSlotName} · 资金 \$${state.money} · 已触发事件 ${state.triggeredEvents.length}',
+                        '第 ${state.day} 天 · ${state.timeSlotName}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''} · 已触发事件 ${state.triggeredEvents.length}',
                         style: const TextStyle(
                           color: ConsolePalette.textMuted,
                           fontSize: 12.5,
@@ -669,18 +670,20 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                               }
                             }),
                           ),
-                          _DevChipButton(
-                            label: '资金 +\$1000',
-                            onPressed: () => _applyAndRefresh(() {
-                              state.addMoney(1000);
-                            }),
-                          ),
-                          _DevChipButton(
-                            label: '资金 -\$200',
-                            onPressed: () => _applyAndRefresh(() {
-                              state.addMoney(-200);
-                            }),
-                          ),
+                          if (ui.showCurrency) ...[
+                            _DevChipButton(
+                              label: '${ui.currencyLabel} +${ui.formatMoney(1000)}',
+                              onPressed: () => _applyAndRefresh(() {
+                                state.addMoney(1000);
+                              }),
+                            ),
+                            _DevChipButton(
+                              label: '${ui.currencyLabel} -${ui.formatMoney(200)}',
+                              onPressed: () => _applyAndRefresh(() {
+                                state.addMoney(-200);
+                              }),
+                            ),
+                          ],
                           _DevChipButton(
                             label: '推进 1 时段',
                             onPressed: () => _applyAndRefresh(() {
@@ -745,13 +748,13 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                         }),
                       ],
 
-                      if (state.companions.isNotEmpty) ...[
+                      if (state.companions.any((c) => c.bases.isNotEmpty)) ...[
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 14),
                           child: Divider(height: 1, color: ConsolePalette.border),
                         ),
                         const Text(
-                          '同伴好感度',
+                          '同伴基础属性',
                           style: TextStyle(
                             color: ConsolePalette.textPrimary,
                             fontSize: 13.5,
@@ -759,47 +762,48 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        ...state.companions.map((npc) {
-                          final favor = npc.getBase('好感度', defaultMax: 500);
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${npc.name}  ${favor.current} / ${favor.max}',
-                                    style: const TextStyle(
-                                      color: ConsolePalette.textBody,
-                                      fontSize: 13,
-                                      fontFeatures: [FontFeature.tabularFigures()],
+                        for (final npc in state.companions)
+                          for (final entry in npc.bases.entries)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${npc.name} · ${entry.key}  ${entry.value.current} / ${entry.value.max}',
+                                      style: const TextStyle(
+                                        color: ConsolePalette.textBody,
+                                        fontSize: 13,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                                _DevChipButton(
-                                  label: '-25',
-                                  onPressed: () => _applyAndRefresh(() {
-                                    favor.modify(-25);
-                                  }),
-                                ),
-                                const SizedBox(width: 6),
-                                _DevChipButton(
-                                  label: '+25',
-                                  onPressed: () => _applyAndRefresh(() {
-                                    favor.modify(25);
-                                  }),
-                                ),
-                                const SizedBox(width: 6),
-                                _DevChipButton(
-                                  label: '+100',
-                                  accent: true,
-                                  onPressed: () => _applyAndRefresh(() {
-                                    favor.modify(100);
-                                  }),
-                                ),
-                              ],
+                                  _DevChipButton(
+                                    label: '-25',
+                                    onPressed: () => _applyAndRefresh(() {
+                                      entry.value.modify(-25);
+                                    }),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _DevChipButton(
+                                    label: '+25',
+                                    onPressed: () => _applyAndRefresh(() {
+                                      entry.value.modify(25);
+                                    }),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _DevChipButton(
+                                    label: '+100',
+                                    accent: true,
+                                    onPressed: () => _applyAndRefresh(() {
+                                      entry.value.modify(100);
+                                    }),
+                                  ),
+                                ],
+                              ),
                             ),
-                          );
-                        }),
                       ],
                     ],
                   ),

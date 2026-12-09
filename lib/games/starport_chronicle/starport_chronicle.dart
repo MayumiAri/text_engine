@@ -1,6 +1,7 @@
 import '../../core/era_core.dart';
 import 'commands.dart';
 import 'items.dart';
+import 'state_extensions.dart';
 import 'stories_and_events.dart';
 import 'world.dart';
 
@@ -58,6 +59,34 @@ class ChronicleGameModule extends EraModule {
         'velvet_bookmark': 1,
       },
       flags: <String, dynamic>{'prologue_done': true},
+    );
+
+    // 游戏级 UI 自由度配置示范：
+    // 1. 专属属性条配色；
+    // 2. 「理智」条在白天满值时自动隐藏，深夜、受损或破译星图后实时显现（主场景与侧边栏同步）；
+    // 3. 通过 hubStatusBuilder 自由拼装 BaseMeter（也可传 mainSceneFactory 整页接管主场景）。
+    reg.uiConfig = GameUiConfig(
+      baseColors: const <String, EngineColor>{
+        '体力': EngineColor.emerald,
+        '气力': EngineColor.sky,
+        '理智': EngineColor.violet,
+        '好感度': EngineColor.rose,
+      },
+      baseVisibleWhen: (ctx, actor, key) {
+        if (key == '理智') {
+          final slot = actor.getBase('理智');
+          return ctx.timeSlot == 3 ||
+              slot.current < slot.max ||
+              ctx.astrolabeDecoded;
+        }
+        return true;
+      },
+      hubStatusBuilder: (_) => const Sequence([
+        BaseMeter('体力'),
+        BaseMeter('气力'),
+        BaseMeter('理智'),
+        BaseMeter('好感度', actor: 'target'),
+      ]),
     );
 
     registerStarportLocations(reg);

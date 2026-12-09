@@ -4,8 +4,9 @@ import 'item_system.dart';
 import 'registry.dart';
 import 'save_system.dart';
 import 'text_span.dart';
+import 'ui_config.dart';
 
-/// 内置系统场景访问核心服务时的轻量契约（由 EraEngine 实现，避免与 engine.dart 循环引用）
+/// 内置系统场景与可组合 HUD 积木访问引擎服务时的轻量契约（由 `EraEngine` 实现，避免与 `engine.dart` 循环引用）。
 abstract class BuiltInSceneServices {
   EngineRegistry get registry;
   InventoryService get inventoryService;
@@ -15,20 +16,36 @@ abstract class BuiltInSceneServices {
   Future<ActionFeedback> useItemFromScene(String itemId);
 }
 
-/// 栈式场景状态机管理器
+GameUiConfig _uiConfigOf(EraContext ctx) {
+  if (ctx is BuiltInSceneServices) {
+    return (ctx as BuiltInSceneServices).registry.uiConfig;
+  }
+  return const GameUiConfig();
+}
+
+/// 栈式场景状态机管理器：支持 `push`、`pop`、`replace`、`resetTo` 与标准生命周期回调。
 class SceneManager {
   final List<EraScene> _stack = <EraScene>[];
 
+  /// 当前位于栈顶的活跃场景；栈空时为 `null`。
   EraScene? get current => _stack.isEmpty ? null : _stack.last;
+
+  /// 当前场景栈深度。
   int get depth => _stack.length;
+
+  /// 场景栈是否为空。
   bool get isEmpty => _stack.isEmpty;
+
+  /// 只读场景栈快照（栈底到栈顶）。
   List<EraScene> get stack => List.unmodifiable(_stack);
 
+  /// 压入一个新场景并调用其 [EraScene.onEnter]。
   Future<void> push(EraScene scene, EraContext ctx) async {
     _stack.add(scene);
     await scene.onEnter(ctx);
   }
 
+  /// 弹出栈顶场景，依次调用其 [EraScene.onExit] 与新栈顶的 [EraScene.onResume]。
   Future<void> pop(EraContext ctx) async {
     if (_stack.isEmpty) return;
     final popped = _stack.removeLast();
@@ -38,15 +55,20 @@ class SceneManager {
     }
   }
 
+  /// 替换当前栈顶场景。
   Future<void> replace(EraScene scene, EraContext ctx) async {
-    if (_stack.isNotEmpty) {
-      final previous = _stack.removeLast();
-      await previous.onExit(ctx);
+    if (_stack.isEmpty) {
+      _stack.add(scene);
+      await scene.onEnter(ctx);
+      return;
     }
+    final previous = _stack.removeLast();
+    await previous.onExit(ctx);
     _stack.add(scene);
     await scene.onEnter(ctx);
   }
 
+  /// 清空整条场景栈并重置为指定根场景。
   Future<void> resetTo(EraScene scene, EraContext ctx) async {
     while (_stack.isNotEmpty) {
       final previous = _stack.removeLast();
@@ -55,9 +77,307 @@ class SceneManager {
     _stack.add(scene);
     await scene.onEnter(ctx);
   }
+
+  /// 同步替换栈顶场景（供热重载即时切换自定义场景工厂并立即重绘）。
+  void replaceTopSync(EraScene scene) {
+    if (_stack.isNotEmpty) {
+      _stack.removeLast();
+    }
+    _stack.add(scene);
+  }
 }
 
-/// 可复用声明式组件示例：角色状态进度条卡（StatelessEraNode）
+// =============================================================================
+// 可组合声明式 HUD 积木（供自定义 EraScene 或默认 MainHubScene 自由拼装）
+// =============================================================================
+
+/// 单个基础属性进度条积木：自动读取指定角色的 `baseKey` 当前值与上限。
+///
+/// 当目标角色不存在、未定义该属性、或 [visibleWhen] / `GameUiConfig.baseVisibleWhen` 返回 `false` 时，
+/// 自动退化为 [EmptyNode] 静默隐藏，不留下多余空行。
+///
+/// ```dart
+/// Sequence([
+///   const BaseMeter('体力', color: EngineColor.emerald),
+///   BaseMeter(
+///     '理智',
+///     color: EngineColor.violet,
+///     visibleWhen: (ctx) => ctx.flag<bool>('nightmare_unlocked') == true,
+///   ),
+/// ])
+/// ```
+class BaseMeter extends StatelessEraNode {
+  /// 角色 `bases` 字典中的键名（如 `'体力'`、`'氧气'`、`'理智'`）。
+  final String baseKey;
+
+  /// 目标角色标识：`null` 或 `'master'` 为主角，`'target'` 为当前互动目标，其余按角色 ID 查找。
+  final String? actor;
+
+  /// 自定义显示标签；为空时默认使用 `角色名 属性名`（或仅 `属性名`，由 [prefixActorName] 控制）。
+  final String? label;
+
+  /// 未提供 [label] 时，是否在属性名前附加角色名（默认 `true`）。
+  final bool prefixActorName;
+
+  /// 进度条颜色；为 `null` 时自动从 `GameUiConfig.baseColors` 解析。
+  final EngineColor? color;
+
+  /// 桌面端等宽方块长度（默认 `16`）。
+  final int length;
+
+  /// 是否在右侧显示 `当前/上限` 数值（默认 `true`）。
+  final bool showValues;
+
+  /// 是否同时遵守 `GameUiConfig.baseVisibleWhen` 全局显隐策略（默认 `true`）。
+  final bool respectUiVisibility;
+
+  /// 单条级别的额外显隐条件；返回 `false` 时隐藏此条。
+  final bool Function(EraContext ctx)? visibleWhen;
+
+  const BaseMeter(
+    this.baseKey, {
+    this.actor,
+    this.label,
+    this.prefixActorName = true,
+    this.color,
+    this.length = 16,
+    this.showValues = true,
+    this.respectUiVisibility = true,
+    this.visibleWhen,
+  });
+
+  Character? _resolveActor(EraContext ctx) {
+    if (actor == null || actor == 'master') return ctx.master;
+    if (actor == 'target') return ctx.target;
+    return ctx.state.characters[actor];
+  }
+
+  @override
+  EraNode build(EraContext ctx) {
+    if (visibleWhen != null && !visibleWhen!(ctx)) {
+      return const EmptyNode();
+    }
+    final character = _resolveActor(ctx);
+    if (character == null || !character.hasBase(baseKey)) {
+      return const EmptyNode();
+    }
+    final ui = _uiConfigOf(ctx);
+    if (respectUiVisibility && !ui.isBaseVisible(ctx, character, baseKey)) {
+      return const EmptyNode();
+    }
+
+    final slot = character.getBase(baseKey);
+    final resolvedLabel =
+        label ?? (prefixActorName ? '${character.name} $baseKey' : baseKey);
+
+    return Meter(
+      label: resolvedLabel,
+      current: slot.current,
+      max: slot.max,
+      length: length,
+      showValues: showValues,
+      filledColor: color ?? ui.colorForBase(baseKey),
+    );
+  }
+}
+
+/// 批量渲染某个角色可见基础属性条的积木，支持白名单、黑名单、自定义前缀与逐条显隐过滤。
+///
+/// ```dart
+/// // 在自定义主场景中只展示主角的氧气与电量，并隐藏理智条
+/// CharacterBars(ctx.master, excludeKeys: const {'理智'})
+/// ```
+class CharacterBars extends StatelessEraNode {
+  /// 要渲染的角色实例。
+  final Character character;
+
+  /// 白名单：若非空，仅按此顺序渲染包含的属性键。
+  final List<String>? includeKeys;
+
+  /// 黑名单：排除不需要展示的属性键。
+  final Set<String> excludeKeys;
+
+  /// 是否在标签前附加角色名（默认 `true`）。
+  final bool prefixActorName;
+
+  /// 标签前的额外缩进或前缀字符串（例如 `'  '`）。
+  final String labelPrefix;
+
+  /// 局部配色覆盖（优先于 `GameUiConfig.baseColors`）。
+  final Map<String, EngineColor> colorOverrides;
+
+  /// 是否遵守 `GameUiConfig.baseVisibleWhen` 全局显隐回调（默认 `true`）。
+  final bool respectUiVisibility;
+
+  /// 局部显隐过滤回调。
+  final bool Function(EraContext ctx, String baseKey)? visibleWhen;
+
+  const CharacterBars(
+    this.character, {
+    this.includeKeys,
+    this.excludeKeys = const <String>{},
+    this.prefixActorName = true,
+    this.labelPrefix = '',
+    this.colorOverrides = const <String, EngineColor>{},
+    this.respectUiVisibility = true,
+    this.visibleWhen,
+  });
+
+  @override
+  EraNode build(EraContext ctx) {
+    final ui = _uiConfigOf(ctx);
+    final keys = includeKeys ?? character.bases.keys.toList();
+    final meters = <EraNode>[];
+
+    for (final key in keys) {
+      if (excludeKeys.contains(key)) continue;
+      if (!character.hasBase(key)) continue;
+      if (respectUiVisibility && !ui.isBaseVisible(ctx, character, key)) {
+        continue;
+      }
+      if (visibleWhen != null && !visibleWhen!(ctx, key)) continue;
+
+      final slot = character.getBase(key);
+      final namePart = prefixActorName ? '${character.name} $key' : key;
+      meters.add(
+        Meter(
+          label: '$labelPrefix$namePart',
+          current: slot.current,
+          max: slot.max,
+          filledColor: colorOverrides[key] ?? ui.colorForBase(key),
+        ),
+      );
+    }
+
+    if (meters.isEmpty) return const EmptyNode();
+    return Sequence(meters);
+  }
+}
+
+/// 可用行动指令按钮组积木：自动拉取当前地点与条件下可执行的所有 `EraCommand` 并生成按钮流。
+///
+/// 方便自定义主场景用一行 `const CommandButtonGroup()` 复用完整的指令过滤与路由能力。
+class CommandButtonGroup extends StatelessEraNode {
+  /// 区块标题（为空字符串时不输出标题行）。
+  final String title;
+
+  /// 仅筛选特定分类的指令；为 `null` 时展示全部可用指令。
+  final String? category;
+
+  /// 无可用指令时的提示文案。
+  final String emptyText;
+
+  const CommandButtonGroup({
+    this.title = '可执行行动：',
+    this.category,
+    this.emptyText = '当前地点暂无可用行动，请尝试移动地点或休息。',
+  });
+
+  @override
+  EraNode build(EraContext ctx) {
+    final services = ctx as BuiltInSceneServices;
+    final availableCmds = services.registry.getAvailableCommands(
+      ctx,
+      category: category,
+    );
+
+    return Sequence([
+      if (title.isNotEmpty)
+        Narrate(title, color: EngineColor.brightText, bold: true),
+      if (availableCmds.isEmpty)
+        Narrate(emptyText, color: EngineColor.muted)
+      else
+        InlineRow([
+          for (final cmd in availableCmds)
+            ActionButton(
+              commandId: cmd.id,
+              label: '[${cmd.id.toString().padLeft(3, '0')}] ${cmd.name}',
+              category: cmd.category,
+              subtitle: cmd.description,
+              onPressed: (_) => ExecuteCommandNode(cmd.id),
+            ),
+        ]),
+    ]);
+  }
+}
+
+/// 内置子系统导航按钮组积木：自动依据 `GameUiConfig` 开关生成移动、商店、背包、档案与存档入口。
+///
+/// 若所有内置子系统均被关闭且未传入 [extraButtons]，自动退化为 [EmptyNode]。
+class SystemNavBar extends StatelessEraNode {
+  /// 区块标题（为空字符串时不输出标题行）。
+  final String title;
+
+  /// 追加在内置按钮之后的自定义子系统按钮。
+  final List<EraNode> extraButtons;
+
+  const SystemNavBar({
+    this.title = '子系统与导航：',
+    this.extraButtons = const <EraNode>[],
+  });
+
+  @override
+  EraNode build(EraContext ctx) {
+    final services = ctx as BuiltInSceneServices;
+    final ui = services.registry.uiConfig;
+    final shop = ui.enableShop
+        ? services.registry.getShopForLocation(ctx.locationId)
+        : null;
+
+    final buttons = <EraNode>[
+      if (ui.enableTravel)
+        ActionButton(
+          commandId: 901,
+          label: '[901] 移动地点',
+          category: '系统',
+          color: EngineColor.sky,
+          onPressed: (_) => PushScene(TravelScene()),
+        ),
+      if (shop != null)
+        ActionButton(
+          commandId: 902,
+          label: '[902] ${shop.name}',
+          category: '系统',
+          color: EngineColor.amber,
+          onPressed: (_) => PushScene(ShopScene(shop)),
+        ),
+      if (ui.enableInventory)
+        ActionButton(
+          commandId: 903,
+          label: '[903] 背包与装备',
+          category: '系统',
+          color: EngineColor.emerald,
+          onPressed: (_) => PushScene(InventoryScene()),
+        ),
+      if (ui.enableCharacterSheet)
+        ActionButton(
+          commandId: 904,
+          label: '[904] 角色档案',
+          category: '系统',
+          color: EngineColor.violet,
+          onPressed: (_) => PushScene(CharacterSheetScene()),
+        ),
+      if (ui.enableSave)
+        ActionButton(
+          commandId: 905,
+          label: '[905] 存档管理',
+          category: '系统',
+          color: EngineColor.muted,
+          onPressed: (_) => const OpenSaveDialogNode(),
+        ),
+      ...extraButtons,
+    ];
+
+    if (buttons.isEmpty) return const EmptyNode();
+
+    return Sequence([
+      if (title.isNotEmpty) Narrate(title, color: EngineColor.muted, bold: true),
+      InlineRow(buttons),
+    ]);
+  }
+}
+
+/// 可复用声明式组件：角色完整状态进度条卡（含基础属性、能力等级与特质）。
 class CharacterStatusMeters extends StatelessEraNode {
   final Character character;
   final String? roleTag;
@@ -69,26 +389,28 @@ class CharacterStatusMeters extends StatelessEraNode {
     final services = ctx as BuiltInSceneServices;
     return Sequence([
       InlineRow([
-        Narrate(character.name, color: EngineColor.brightText, bold: true, newLine: false),
+        Narrate(
+          character.name,
+          color: EngineColor.brightText,
+          bold: true,
+          newLine: false,
+        ),
         if (character.title.isNotEmpty)
-          Narrate(' · ${character.title}', color: EngineColor.amber, newLine: false),
+          Narrate(
+            ' · ${character.title}',
+            color: EngineColor.amber,
+            newLine: false,
+          ),
         if (roleTag != null)
           Narrate('  [$roleTag]', color: EngineColor.accent, newLine: false),
       ]),
       if (character.description.isNotEmpty)
         Narrate('  ${character.description}', color: EngineColor.muted),
-      for (final entry in character.bases.entries)
-        Meter(
-          label: '  ${entry.key}',
-          current: entry.value.current,
-          max: entry.value.max,
-          filledColor: switch (entry.key) {
-            '好感度' => EngineColor.rose,
-            '气力' => EngineColor.sky,
-            '理智' => EngineColor.violet,
-            _ => EngineColor.emerald,
-          },
-        ),
+      CharacterBars(
+        character,
+        prefixActorName: false,
+        labelPrefix: '  ',
+      ),
       if (character.abilities.isNotEmpty)
         Narrate(
           '  能力：${character.abilities.entries.map((e) {
@@ -97,12 +419,19 @@ class CharacterStatusMeters extends StatelessEraNode {
           }).join('  ·  ')}',
         ),
       if (character.talents.isNotEmpty)
-        Narrate('  特质：${character.talents.keys.join(' · ')}', color: EngineColor.violet),
+        Narrate(
+          '  特质：${character.talents.keys.join(' · ')}',
+          color: EngineColor.violet,
+        ),
     ]);
   }
 }
 
-/// 1. 标题与模组启动场景（纯声明式 EraScene）
+// =============================================================================
+// 内置标准场景集合（均可由 GameUiConfig 的工厂或扩展点自由覆盖）
+// =============================================================================
+
+/// 1. 默认标题与模组启动场景（可通过 `GameUiConfig.titleSceneFactory` 整页替换）。
 class TitleScene extends EraScene {
   bool _hasAutoSave = false;
 
@@ -114,7 +443,9 @@ class TitleScene extends EraScene {
 
   Future<void> _checkAutoSave(EraContext ctx) async {
     final services = ctx as BuiltInSceneServices;
-    _hasAutoSave = (await services.saveManager.loadSlot(SaveManager.autoSaveSlotId)) != null;
+    _hasAutoSave =
+        (await services.saveManager.loadSlot(SaveManager.autoSaveSlotId)) !=
+        null;
   }
 
   @override
@@ -127,6 +458,7 @@ class TitleScene extends EraScene {
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
     final meta = services.registry.meta;
+    final ui = services.registry.uiConfig;
     final modules = services.registry.loadedModuleSummaries;
 
     return Sequence([
@@ -157,19 +489,23 @@ class TitleScene extends EraScene {
           color: EngineColor.emerald,
           onPressed: (_) => const LoadSlotNode(SaveManager.autoSaveSlotId),
         ),
-      ActionButton(
-        commandId: 3,
-        label: '打开存档管理 / 导入 JSON',
-        category: '系统',
-        color: EngineColor.amber,
-        onPressed: (_) => const OpenSaveDialogNode(),
-      ),
+      if (ui.enableSave)
+        ActionButton(
+          commandId: 3,
+          label: '打开存档管理 / 导入 JSON',
+          category: '系统',
+          color: EngineColor.amber,
+          onPressed: (_) => const OpenSaveDialogNode(),
+        ),
       const SpacerLine(),
     ]);
   }
 }
 
-/// 2. 主枢纽场景（经典 ERA 状态流 + 行动指令 + 子系统导航，全部由 build(ctx) 声明式生成）
+/// 2. 默认主枢纽场景（零硬编码属性名，完全响应 `GameUiConfig` 的扩展点、显隐条件、货币格式与子系统开关）。
+///
+/// 若游戏需要彻底自由的主界面排版，可通过 `GameUiConfig.mainSceneFactory` 替换为自定义 `EraScene`，
+/// 并在其中自由组合 [BaseMeter]、[CharacterBars]、[CommandButtonGroup]、[SystemNavBar]。
 class MainHubScene extends EraScene {
   @override
   String get id => 'main_hub';
@@ -183,103 +519,66 @@ class MainHubScene extends EraScene {
   @override
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
-    final shop = services.registry.getShopForLocation(ctx.locationId);
-    final availableCmds = services.registry.getAvailableCommands(ctx);
-    final hp = ctx.master.getBase('体力');
-    final sp = ctx.master.getBase('气力');
+    final ui = services.registry.uiConfig;
     final target = ctx.target;
 
     return Sequence([
-      RuleLine(title: '第 ${ctx.day} 天 · ${ctx.timeSlotName} · ${ctx.locationName}'),
+      RuleLine(
+        title: '第 ${ctx.day} 天 · ${ctx.timeSlotName} · ${ctx.locationName}',
+      ),
       if (ctx.locationDescription.isNotEmpty)
         Narrate(ctx.locationDescription, color: EngineColor.muted),
-      Meter(
-        label: '${ctx.master.name} 体力',
-        current: hp.current,
-        max: hp.max,
-        filledColor: EngineColor.emerald,
-      ),
-      Meter(
-        label: '${ctx.master.name} 气力',
-        current: sp.current,
-        max: sp.max,
-        filledColor: EngineColor.sky,
-      ),
-      if (target != null && target.hasBase('好感度'))
-        Meter(
-          label: '${target.name} 好感',
-          current: target.getBase('好感度').current,
-          max: target.getBase('好感度').max,
-          filledColor: EngineColor.rose,
-        ),
-      InlineRow([
-        const Narrate('当前资金: ', color: EngineColor.muted, newLine: false),
-        Narrate('\$${ctx.money}', color: EngineColor.amber, bold: true, newLine: false),
-        if (target != null) ...[
-          const Narrate('   ·   同行目标: ', color: EngineColor.muted, newLine: false),
-          Narrate(target.name, color: EngineColor.accent, bold: true, newLine: false),
-        ],
-      ]),
-      const RuleLine(),
-      const Narrate('可执行行动：', color: EngineColor.brightText, bold: true),
-      if (availableCmds.isEmpty)
-        const Narrate('当前地点暂无可用行动，请尝试移动地点或休息。', color: EngineColor.muted)
-      else
+      if (ui.hubHeaderBuilder != null) ui.hubHeaderBuilder!(ctx),
+      if (ui.hubStatusBuilder != null)
+        ui.hubStatusBuilder!(ctx)
+      else ...[
+        CharacterBars(ctx.master),
+        if (target != null) CharacterBars(target),
+      ],
+      if (ui.showCurrency || target != null)
         InlineRow([
-          for (final cmd in availableCmds)
-            ActionButton(
-              commandId: cmd.id,
-              label: '[${cmd.id.toString().padLeft(3, '0')}] ${cmd.name}',
-              category: cmd.category,
-              subtitle: cmd.description,
-              onPressed: (_) => ExecuteCommandNode(cmd.id),
+          if (ui.showCurrency) ...[
+            Narrate(
+              '当前${ui.currencyLabel}: ',
+              color: EngineColor.muted,
+              newLine: false,
             ),
+            Narrate(
+              ui.formatMoney(ctx.money),
+              color: EngineColor.amber,
+              bold: true,
+              newLine: false,
+            ),
+          ],
+          if (target != null) ...[
+            if (ui.showCurrency)
+              const Narrate(
+                '   ·   ',
+                color: EngineColor.muted,
+                newLine: false,
+              ),
+            const Narrate('同行目标: ', color: EngineColor.muted, newLine: false),
+            Narrate(
+              target.name,
+              color: EngineColor.accent,
+              bold: true,
+              newLine: false,
+            ),
+          ],
         ]),
+      const RuleLine(),
+      const CommandButtonGroup(),
       const SpacerLine(),
-      const Narrate('子系统与导航：', color: EngineColor.muted, bold: true),
-      InlineRow([
-        ActionButton(
-          commandId: 901,
-          label: '[901] 移动地点',
-          category: '系统',
-          color: EngineColor.sky,
-          onPressed: (_) => PushScene(TravelScene()),
-        ),
-        if (shop != null)
-          ActionButton(
-            commandId: 902,
-            label: '[902] ${shop.name}',
-            category: '系统',
-            color: EngineColor.amber,
-            onPressed: (_) => PushScene(ShopScene(shop)),
-          ),
-        ActionButton(
-          commandId: 903,
-          label: '[903] 背包与装备',
-          category: '系统',
-          color: EngineColor.emerald,
-          onPressed: (_) => PushScene(InventoryScene()),
-        ),
-        ActionButton(
-          commandId: 904,
-          label: '[904] 角色档案',
-          category: '系统',
-          color: EngineColor.violet,
-          onPressed: (_) => PushScene(CharacterSheetScene()),
-        ),
-        ActionButton(
-          commandId: 905,
-          label: '[905] 存档管理',
-          category: '系统',
-          color: EngineColor.muted,
-          onPressed: (_) => const OpenSaveDialogNode(),
-        ),
-      ]),
+      const SystemNavBar(),
+      if (ui.hubFooterBuilder != null) ...[
+        const SpacerLine(),
+        ui.hubFooterBuilder!(ctx),
+      ],
     ]);
   }
 }
 
-/// 3. 区域移动子场景
+/// 3. 区域移动子场景。
 class TravelScene extends EraScene {
   @override
   String get id => 'travel';
@@ -306,7 +605,11 @@ class TravelScene extends EraScene {
     final destinations = _destinations(ctx);
 
     return Sequence([
-      Heading('区域移动', subtitle: '当前位于：${ctx.locationName}', color: EngineColor.sky),
+      Heading(
+        '区域移动',
+        subtitle: '当前位于：${ctx.locationName}',
+        color: EngineColor.sky,
+      ),
       for (final loc in destinations)
         InlineRow([
           ActionButton(
@@ -315,7 +618,11 @@ class TravelScene extends EraScene {
             subtitle: loc.description,
             onPressed: (_) => Sequence([
               const ClearScreen(),
-              Narrate('前往了【${loc.name}】。', color: EngineColor.sky, bold: true),
+              Narrate(
+                '前往了【${loc.name}】。',
+                color: EngineColor.sky,
+                bold: true,
+              ),
               if (loc.travelTimeCost > 0)
                 Mutate((tx) => tx.advanceTime(loc.travelTimeCost)),
               const PopScene(clearScreen: false),
@@ -340,15 +647,15 @@ class TravelScene extends EraScene {
   }
 }
 
-/// 4. 商店交易子场景（自带局部 UI 状态 `_sellMode`，按 `shopId` 动态读取最新商店定义以支持热重载）
+/// 4. 商店交易子场景（自带局部 UI 状态 `_sellMode`，按 `shopId` 动态读取最新商店定义以支持热重载）。
 class ShopScene extends EraScene {
   final String shopId;
   final ShopDefinition _fallbackShop;
   bool _sellMode = false;
 
   ShopScene(ShopDefinition shop)
-      : shopId = shop.id,
-        _fallbackShop = shop;
+    : shopId = shop.id,
+      _fallbackShop = shop;
 
   @override
   String get id => 'shop_$shopId';
@@ -359,6 +666,7 @@ class ShopScene extends EraScene {
   @override
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
+    final ui = services.registry.uiConfig;
     final shop = services.registry.getShop(shopId) ?? _fallbackShop;
     final entries = services.shopService.getVisibleEntries(shop, ctx);
     final sellableIds = ctx.state.inventory.keys.where((id) {
@@ -371,7 +679,8 @@ class ShopScene extends EraScene {
     return Sequence([
       Heading(
         shop.name,
-        subtitle: '${_sellMode ? '出售模式' : '购买模式'} · 持有资金 \$${ctx.money}',
+        subtitle:
+            '${_sellMode ? '出售模式' : '购买模式'} · 持有${ui.currencyLabel} ${ui.formatMoney(ctx.money)}',
         color: EngineColor.amber,
       ),
       if (shop.description.isNotEmpty) ...[
@@ -400,7 +709,8 @@ class ShopScene extends EraScene {
             if (services.registry.getItem(itemId) case final item?)
               InlineRow([
                 ActionButton(
-                  label: '出售 ${item.name} (+\$${services.shopService.getSellPrice(shop, item)})',
+                  label:
+                      '出售 ${item.name} (+${ui.formatMoney(services.shopService.getSellPrice(shop, item))})',
                   category: '出售',
                   color: EngineColor.emerald,
                   showInQuickBar: false,
@@ -446,7 +756,7 @@ class ShopScene extends EraScene {
   }
 }
 
-/// 商店购买行可复用组件
+/// 商店购买行可复用组件。
 class BuilderShopBuyRow extends StatelessEraNode {
   final ShopDefinition shop;
   final ShopItemEntry entry;
@@ -463,10 +773,11 @@ class BuilderShopBuyRow extends StatelessEraNode {
   @override
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
+    final ui = services.registry.uiConfig;
     final affordable = ctx.money >= price;
     return InlineRow([
       ActionButton(
-        label: '${item.name} (\$$price)',
+        label: '${item.name} (${ui.formatMoney(price)})',
         category: '购买',
         color: affordable ? EngineColor.amber : EngineColor.muted,
         enabled: affordable,
@@ -491,7 +802,7 @@ class BuilderShopBuyRow extends StatelessEraNode {
   }
 }
 
-/// 5. 背包与装备管理子场景
+/// 5. 背包与装备管理子场景。
 class InventoryScene extends EraScene {
   @override
   String get id => 'inventory';
@@ -524,10 +835,16 @@ class InventoryScene extends EraScene {
                 color: EngineColor.amber,
                 showInQuickBar: false,
                 onPressed: (c) {
-                  final fb = services.inventoryService
-                      .unequipSlot(entry.key, c.master, c.state);
+                  final fb = services.inventoryService.unequipSlot(
+                    entry.key,
+                    c.master,
+                    c.state,
+                  );
                   return Sequence([
-                    Notice(fb.message, tone: fb.ok ? CalloutTone.info : CalloutTone.danger),
+                    Notice(
+                      fb.message,
+                      tone: fb.ok ? CalloutTone.info : CalloutTone.danger,
+                    ),
                     const Pause(prompt: '点击或按回车继续...'),
                   ]);
                 },
@@ -542,7 +859,11 @@ class InventoryScene extends EraScene {
             ]),
         ]),
       const RuleLine(),
-      const Narrate('背包物品（点击即可使用、装备或赠予当前目标）：', color: EngineColor.brightText, bold: true),
+      const Narrate(
+        '背包物品（点击即可使用、装备或赠予当前目标）：',
+        color: EngineColor.brightText,
+        bold: true,
+      ),
       if (itemIds.isEmpty)
         const Narrate('  背包空空如也。可以去商店购置补给或赠礼。', color: EngineColor.muted)
       else
@@ -589,7 +910,7 @@ class InventoryScene extends EraScene {
   }
 }
 
-/// 6. 角色档案与目标切换子场景
+/// 6. 角色档案与目标切换子场景。
 class CharacterSheetScene extends EraScene {
   @override
   String get id => 'character_sheet';

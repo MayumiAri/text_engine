@@ -49,6 +49,9 @@ abstract class EraContext {
   String itemName(String itemId);
   String locationNameOf(String locationId);
 
+  /// 按当前游戏 [GameUiConfig] 的货币配置格式化金额（默认格式化当前持有资金 [money]）。
+  String formatMoney([int? amount]);
+
   /// 读取主角（或指定角色）基础数值当前值
   int base(String key, {String? actor}) {
     final c = _resolveActor(actor);

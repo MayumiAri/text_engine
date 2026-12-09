@@ -54,6 +54,14 @@ class FeiBaFenQianModule extends EraModule {
       inventory: <String, int>{'herbal_tea': 2},
     );
 
+    reg.uiConfig = const GameUiConfig(
+      baseColors: <String, EngineColor>{
+        '体力': EngineColor.emerald,
+        '气力': EngineColor.sky,
+        '好感度': EngineColor.rose,
+      },
+    );
+
     registerFeibaWorld(reg);
     registerFeibaItems(reg);
     registerFeibaCommands(reg);

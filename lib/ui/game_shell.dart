@@ -119,8 +119,11 @@ class _GameShellState extends State<GameShell> {
 
         final state = widget.engine.state;
         final meta = widget.engine.registry.meta;
+        final ui = widget.engine.registry.uiConfig;
         final locationName = widget.engine.locationName;
         final sceneTitle = widget.engine.currentScene?.title ?? '';
+        final moneySegment =
+            ui.showCurrency ? ' · ${ui.formatMoney(state.money)}' : '';
 
         return Scaffold(
           key: _scaffoldKey,
@@ -154,18 +157,20 @@ class _GameShellState extends State<GameShell> {
                     ? _buildCompactAppBar(
                         title: meta.title,
                         subtitle: state.characters.isNotEmpty
-                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName · \$${state.money}'
+                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName$moneySegment'
                             : meta.subtitle,
                         showDevBar: showDevBar,
+                        enableSave: ui.enableSave,
                       )
                     : _buildDesktopAppBar(
                         title: meta.title,
                         summary: state.characters.isNotEmpty
-                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName · \$${state.money}${sceneTitle.isEmpty ? '' : ' · $sceneTitle'}'
+                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName$moneySegment${sceneTitle.isEmpty ? '' : ' · $sceneTitle'}'
                             : meta.subtitle,
                         hasSession: state.characters.isNotEmpty,
                         isWide: isWide,
                         showDevBar: showDevBar,
+                        enableSave: ui.enableSave,
                       ),
               ),
             ),
@@ -185,7 +190,8 @@ class _GameShellState extends State<GameShell> {
                         engine: widget.engine,
                         isCompact: isCompact,
                         onOpenStatusDrawer: !isWide ? _openStatusDrawer : null,
-                        onOpenSaveDialog: isCompact ? _openSaveDialog : null,
+                        onOpenSaveDialog:
+                            (isCompact && ui.enableSave) ? _openSaveDialog : null,
                       ),
                     ),
                     if (isWide) StatusSidebar(engine: widget.engine),
@@ -219,6 +225,7 @@ class _GameShellState extends State<GameShell> {
     required String title,
     required String subtitle,
     required bool showDevBar,
+    required bool enableSave,
   }) {
     return Row(
       children: [
@@ -272,10 +279,11 @@ class _GameShellState extends State<GameShell> {
               value: _MobileMenuAction.title,
               child: Text('回到标题'),
             ),
-            const PopupMenuItem<_MobileMenuAction>(
-              value: _MobileMenuAction.save,
-              child: Text('存档管理'),
-            ),
+            if (enableSave)
+              const PopupMenuItem<_MobileMenuAction>(
+                value: _MobileMenuAction.save,
+                child: Text('存档管理'),
+              ),
             if (kDebugMode)
               PopupMenuItem<_MobileMenuAction>(
                 value: _MobileMenuAction.toggleDev,
@@ -300,6 +308,7 @@ class _GameShellState extends State<GameShell> {
     required bool hasSession,
     required bool isWide,
     required bool showDevBar,
+    required bool enableSave,
   }) {
     return Row(
       children: [
@@ -375,23 +384,25 @@ class _GameShellState extends State<GameShell> {
                 child: const Text('调试', style: TextStyle(fontSize: 13)),
               ),
             ],
-            const SizedBox(width: 4),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: ConsolePalette.accent,
-                side: const BorderSide(color: ConsolePalette.border),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+            if (enableSave) ...[
+              const SizedBox(width: 4),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ConsolePalette.accent,
+                  side: const BorderSide(color: ConsolePalette.border),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                 ),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
+                onPressed: _openSaveDialog,
+                child: const Text('存档管理', style: TextStyle(fontSize: 13)),
               ),
-              onPressed: _openSaveDialog,
-              child: const Text('存档管理', style: TextStyle(fontSize: 13)),
-            ),
+            ],
             if (!isWide) ...[
               const SizedBox(width: 6),
               IconButton(

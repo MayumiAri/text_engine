@@ -57,8 +57,10 @@ class _StatusSidebarState extends State<StatusSidebar> {
   @override
   Widget build(BuildContext context) {
     final state = widget.engine.state;
+    final ui = widget.engine.registry.uiConfig;
     final hasCharacters = state.characters.isNotEmpty;
     final locationName = widget.engine.locationName;
+    final effectiveTab = ui.enableInventory ? _activeTab : 0;
 
     return Container(
       width: widget.width,
@@ -89,7 +91,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '第 ${state.day} 天 · ${state.timeSlotName} · 资金 \$${state.money}',
+                  '第 ${state.day} 天 · ${state.timeSlotName}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -102,25 +104,27 @@ class _StatusSidebarState extends State<StatusSidebar> {
             ),
           ),
 
-          // 分段页签切换
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: ConsolePalette.canvas,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: ConsolePalette.border),
-              ),
-              child: Row(
-                children: [
-                  _buildSegmentTab(0, '角色与属性'),
-                  _buildSegmentTab(1, '背包 (${state.inventory.length})'),
-                ],
+          // 分段页签切换（当游戏关闭背包子系统时自动收起分页栏）
+          if (ui.enableInventory) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: ConsolePalette.canvas,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: ConsolePalette.border),
+                ),
+                child: Row(
+                  children: [
+                    _buildSegmentTab(0, '角色与属性'),
+                    _buildSegmentTab(1, '背包 (${state.inventory.length})'),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
+          ],
           const Divider(height: 1, color: ConsolePalette.border),
 
           Expanded(
@@ -138,7 +142,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
                       ),
                     ),
                   )
-                : _activeTab == 0
+                : effectiveTab == 0
                     ? _buildCharacterTab(state)
                     : _buildInventoryTab(state),
           ),
@@ -177,16 +181,25 @@ class _StatusSidebarState extends State<StatusSidebar> {
   }
 
   Widget _buildCharacterTab(GameState state) {
+    final ui = widget.engine.registry.uiConfig;
     final master = state.master;
     final companions = state.companions;
     final target = state.target;
+    final masterVisibleBases = master.bases.entries
+        .where((e) => ui.isBaseVisible(widget.engine, master, e.key))
+        .toList();
+    final targetVisibleBases = target == null
+        ? const <MapEntry<String, CharacterBase>>[]
+        : target.bases.entries
+            .where((e) => ui.isBaseVisible(widget.engine, target, e.key))
+            .toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         _buildSectionTitle('${master.name}${master.title.isEmpty ? '' : ' · ${master.title}'}'),
         const SizedBox(height: 10),
-        ...master.bases.entries.map(
+        ...masterVisibleBases.map(
           (e) => _buildProgressRow(
             e.key,
             e.value.current,
@@ -282,7 +295,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
                   ),
                 ),
               ),
-            ...target.bases.entries.map(
+            ...targetVisibleBases.map(
               (e) => _buildProgressRow(
                 e.key,
                 e.value.current,
@@ -497,9 +510,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
   }
 
   Color _colorForBase(String key) {
-    if (key == '好感度') return ConsolePalette.rose;
-    if (key == '气力') return ConsolePalette.sky;
-    if (key == '理智') return ConsolePalette.violet;
-    return ConsolePalette.emerald;
+    final ui = widget.engine.registry.uiConfig;
+    return ConsolePalette.fromEngineColor(ui.colorForBase(key));
   }
 }

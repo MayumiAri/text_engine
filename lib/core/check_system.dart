@@ -43,16 +43,33 @@ extension CheckOutcomeLabel on CheckOutcome {
   }
 }
 
-/// 属性检定请求（支持掷骰 + ABL 能力 + 装备/特质修正 + 基础值缩放）
+/// 属性检定请求（计算公式：`NdM + (能力等级 + 装备加成) × abilityMultiplier + 命中特质加值 + flatModifier`）。
 class CheckRequest {
+  /// 检定展示名称（如 `'遗迹搜寻'`、`'星图破译'`）。
   final String label;
-  final String actor; // 'master' | 'target' | 角色 ID
+
+  /// 执行检定的角色标识：`'master'`、`'target'` 或角色 ID。
+  final String actor;
+
+  /// 参与检定的能力键名（对应角色 `abilities` 字典）；为空字符串表示纯掷骰检定。
   final String abilityKey;
+
+  /// 检定难度目标值（DC），总计 `>= difficulty` 视为成功。
   final int difficulty;
+
+  /// 掷骰颗数（默认 `1`）。
   final int diceCount;
+
+  /// 单颗骰子面数（默认 `20`，即 `1d20`）。
   final int diceSides;
+
+  /// 能力等级倍率（默认 `2`）。
   final int abilityMultiplier;
+
+  /// 额外固定修正值（可为负，默认 `0`）。
   final int flatModifier;
+
+  /// 特质修正映射表：当角色拥有对应特质时累加其修正值。
   final Map<String, int> talentBonuses;
 
   const CheckRequest({
@@ -68,7 +85,7 @@ class CheckRequest {
   });
 }
 
-/// 属性检定详细结果（保留透明公式明细，便于在控制台输出与单元测试断言）
+/// 属性检定详细结果（保留透明公式明细，便于控制台展示与确定性单元测试断言）。
 class CheckResult {
   final CheckRequest request;
   final String actorName;

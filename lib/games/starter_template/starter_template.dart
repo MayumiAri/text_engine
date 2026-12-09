@@ -53,6 +53,15 @@ class StarterTemplateModule extends EraModule {
       inventory: <String, int>{'herbal_tea': 2},
     );
 
+    // 可选 UI 自由度配置：按需定制进度条配色、货币单位、子系统开关或整页接管主场景（mainSceneFactory）。
+    reg.uiConfig = const GameUiConfig(
+      baseColors: <String, EngineColor>{
+        '体力': EngineColor.emerald,
+        '气力': EngineColor.sky,
+        '好感度': EngineColor.rose,
+      },
+    );
+
     registerStarterWorld(reg);
     registerStarterItems(reg);
     registerStarterCommands(reg);
