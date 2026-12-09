@@ -58,9 +58,16 @@ class _StatusSidebarState extends State<StatusSidebar> {
   Widget build(BuildContext context) {
     final state = widget.engine.state;
     final ui = widget.engine.registry.uiConfig;
+    final cal = widget.engine.calendar;
     final hasCharacters = state.characters.isNotEmpty;
     final locationName = widget.engine.locationName;
     final effectiveTab = ui.enableInventory ? _activeTab : 0;
+    final upcoming = cal.upcomingSchedules;
+    final showCalBlock = ui.showCalendarDetails &&
+        hasCharacters &&
+        (cal.isHoliday ||
+            upcoming.isNotEmpty ||
+            cal.seasonName.isNotEmpty);
 
     return Container(
       width: widget.width,
@@ -91,8 +98,8 @@ class _StatusSidebarState extends State<StatusSidebar> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '第 ${state.day} 天 · ${state.timeSlotName}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''}',
-                  maxLines: 1,
+                  '${cal.dateLabel} · ${cal.timeLabel}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''}',
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: ConsolePalette.textMuted,
@@ -100,6 +107,64 @@ class _StatusSidebarState extends State<StatusSidebar> {
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
+                if (showCalBlock) ...[
+                  const SizedBox(height: 6),
+                  if (cal.seasonName.isNotEmpty || cal.isHoliday)
+                    Text(
+                      [
+                        if (cal.seasonName.isNotEmpty)
+                          '${cal.seasonName}季 · 第 ${cal.weekNumber} 周',
+                        if (cal.isHoliday)
+                          '节日：${cal.holidayNames.join(' / ')}',
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: cal.isHoliday
+                            ? ConsolePalette.amber
+                            : ConsolePalette.textMuted,
+                        fontSize: 11.5,
+                        fontWeight:
+                            cal.isHoliday ? FontWeight.w600 : FontWeight.w400,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  for (final item in upcoming.take(2))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.schedule.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: ConsolePalette.textBody,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            item.isToday
+                                ? '今日'
+                                : '余 ${item.daysRemaining} 天',
+                            style: TextStyle(
+                              color: item.isToday
+                                  ? ConsolePalette.amber
+                                  : ConsolePalette.accent,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ],
             ),
           ),

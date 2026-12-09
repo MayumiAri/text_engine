@@ -645,7 +645,7 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                   child: ListView(
                     children: [
                       Text(
-                        '第 ${state.day} 天 · ${state.timeSlotName}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''} · 已触发事件 ${state.triggeredEvents.length}',
+                        '${widget.engine.calendar.dateLabel} · ${widget.engine.calendar.timeLabel}${ui.showCurrency ? ' · ${ui.formatMoneyWithLabel(state.money)}' : ''} · 已触发事件 ${state.triggeredEvents.length}',
                         style: const TextStyle(
                           color: ConsolePalette.textMuted,
                           fontSize: 12.5,
@@ -687,9 +687,23 @@ class _DevStateTweakerDialogState extends State<_DevStateTweakerDialog> {
                           _DevChipButton(
                             label: '推进 1 时段',
                             onPressed: () => _applyAndRefresh(() {
-                              state.advanceTime(1);
+                              state.advanceTime(
+                                1,
+                                widget.engine.registry.calendarConfig.clock,
+                              );
                             }),
                           ),
+                          if (widget.engine.registry.calendarConfig.clock.enabled)
+                            _DevChipButton(
+                              label: '推进 30 分钟',
+                              onPressed: () => _applyAndRefresh(() {
+                                state.advanceMinutes(
+                                  30,
+                                  clock: widget
+                                      .engine.registry.calendarConfig.clock,
+                                );
+                              }),
+                            ),
                           _DevChipButton(
                             label: '清空一次性事件 (${state.triggeredEvents.length})',
                             onPressed: () {

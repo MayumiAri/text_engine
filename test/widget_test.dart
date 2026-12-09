@@ -49,6 +49,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('热重载 #1'), findsOneWidget);
 
+    // 打开「回看」剧情历史弹窗并确认正常展示后关闭
+    expect(find.text('回看'), findsOneWidget);
+    await tester.tap(find.text('回看'));
+    await tester.pumpAndSettle();
+    expect(find.text('剧情回看记录'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+
     // 打开「直达测试」弹窗并确认可见剧情/指令/地点分栏
     await tester.tap(find.text('直达测试'));
     await tester.pumpAndSettle();
@@ -102,6 +110,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.text('回看'), findsOneWidget);
     expect(find.text('状态'), findsOneWidget);
     expect(find.text('存档'), findsOneWidget);
     expect(find.text('发送'), findsOneWidget);

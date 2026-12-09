@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'calendar_system.dart';
 import 'check_system.dart';
+import 'dialogue_log.dart';
 import 'era_command.dart';
 import 'era_node.dart';
 import 'event_system.dart';
@@ -14,6 +16,7 @@ import 'save_system.dart';
 import 'scene.dart';
 import 'text_buffer.dart';
 import 'text_span.dart';
+import 'ui_config.dart';
 
 /// 输入等待模式（区分常规选项输入与「点击/按回车继续」）
 enum InputWaitMode {
@@ -123,6 +126,9 @@ class EraEngine extends EraContext
   /// 外部 UI 注册的打开存档弹窗回调
   VoidCallback? onRequestOpenSaveDialog;
 
+  /// 外部 UI 注册的打开剧情回看弹窗回调
+  VoidCallback? onRequestOpenLogDialog;
+
   SceneRenderSnapshot _activeSnapshot = const SceneRenderSnapshot();
   Completer<dynamic>? _inputCompleter;
   InputWaitMode _waitMode = InputWaitMode.none;
@@ -190,6 +196,30 @@ class EraEngine extends EraContext
   // ===========================================================================
 
   @override
+  CalendarSnapshot get calendar => CalendarEngine.snapshot(
+        config: registry.calendarConfig,
+        totalDay: state.day,
+        timeSlot: state.timeSlot,
+        timeSlotName: state.timeSlotName,
+        minuteOfDay: state.minuteOfDay,
+        runtimeSchedules: state.schedules,
+      );
+
+  @override
+  int? daysUntilDate({
+    int? year,
+    required int month,
+    required int dayOfMonth,
+  }) =>
+      CalendarEngine.daysUntilDate(
+        registry.calendarConfig,
+        state.day,
+        year: year,
+        month: month,
+        dayOfMonth: dayOfMonth,
+      );
+
+  @override
   String get locationName => locationNameOf(state.currentLocationId);
 
   @override
@@ -228,6 +258,7 @@ class EraEngine extends EraContext
     final module = factory();
     _activeModules.add(module);
     module.onRegister(this);
+    state.dialogueLog.setMaxEntries(registry.uiConfig.maxLogEntries);
     registry.recordModuleSummary('${module.name} v${module.version}');
     notifyListeners();
   }
@@ -290,6 +321,7 @@ class EraEngine extends EraContext
         module.onRegister(this);
         registry.recordModuleSummary('${module.name} v${module.version}');
       }
+      state.dialogueLog.setMaxEntries(registry.uiConfig.maxLogEntries);
     }
 
     final sync = _syncLiveStateFromTemplates();
@@ -645,6 +677,7 @@ class EraEngine extends EraContext
     _lastActionCheckpoint = null;
     final gen = ++_sessionGeneration;
     state.loadFromJson(record.stateJson);
+    state.dialogueLog.setMaxEntries(registry.uiConfig.maxLogEntries);
     _syncLiveStateFromTemplates();
     buffer.clear();
     buffer.printCallout(
@@ -659,7 +692,11 @@ class EraEngine extends EraContext
 
   Future<void> _initializeNewGameState() async {
     state.clearAll();
-    registry.initialState.applyTo(state);
+    state.dialogueLog.setMaxEntries(registry.uiConfig.maxLogEntries);
+    registry.initialState.applyTo(
+      state,
+      calendarConfig: registry.calendarConfig,
+    );
     registry.characterTemplates.forEach((id, template) {
       state.characters.putIfAbsent(id, () => template.clone());
     });
@@ -820,7 +857,13 @@ class EraEngine extends EraContext
 
     _isExecutingCommand = true;
     try {
+      final sceneDepthBefore = scenes.depth;
       buffer.clear();
+      recordDialogueLog(
+        kind: LogEntryKind.chapter,
+        text: '执行行动 · ${command.name}',
+        detail: command.category,
+      );
       buffer.printHeader(
         '执行行动 · ${command.name}',
         subtitle: command.category,
@@ -848,6 +891,14 @@ class EraEngine extends EraContext
 
       await saveManager.autoSave(state: state, locationName: locationName);
       buffer.lineBreak();
+
+      // 若游戏启用 pauseBeforeHub 节奏且未切入子场景，先停留供玩家读完本回合输出再刷新主场景
+      if (registry.uiConfig.scrollPolicy == ConsoleScrollPolicy.pauseBeforeHub &&
+          scenes.depth == sceneDepthBefore &&
+          !(scenes.current?.clearBeforeRender ?? true)) {
+        await waitAnyKey(prompt: '点击控制台或按回车返回主界面...');
+        buffer.clear();
+      }
       notifyListeners();
     } finally {
       _isExecutingCommand = false;
@@ -953,20 +1004,159 @@ class EraEngine extends EraContext
   }
 
   @override
+  void openLogDialogFromScene() {
+    if (onRequestOpenLogDialog != null) {
+      onRequestOpenLogDialog!();
+    } else {
+      buffer.printL('提示：请点击顶栏「回看」按钮（或按快捷键 L）查看历史剧情记录。', EngineColor.amber);
+    }
+  }
+
+  @override
+  void recordDialogueLog({
+    required LogEntryKind kind,
+    required String text,
+    String? speaker,
+    EngineColor? speakerColor,
+    String? detail,
+  }) {
+    if (!registry.uiConfig.enableLog || registry.uiConfig.maxLogEntries <= 0) {
+      return;
+    }
+    final snap = calendar;
+    state.dialogueLog.add(
+      kind: kind,
+      text: text,
+      speaker: speaker,
+      speakerColor: speakerColor,
+      detail: detail,
+      day: state.day,
+      dateLabel: snap.dateLabel,
+      timeLabel: snap.timeLabel,
+      locationName: locationName,
+      turnCount: state.turnCount,
+    );
+  }
+
+  @override
   Future<void> onAdvanceTime(int slots) async {
-    final dayChanged = state.advanceTime(slots);
+    if (slots <= 0) return;
+    final before = calendar;
+    state.advanceTime(slots, registry.calendarConfig.clock);
+    final after = calendar;
+    await _emitCalendarTransition(before, after, slots: slots);
+  }
+
+  @override
+  Future<void> onAdvanceMinutes(int minutes) async {
+    if (minutes <= 0) return;
+    final before = calendar;
+    state.advanceMinutes(minutes, clock: registry.calendarConfig.clock);
+    final after = calendar;
+    await _emitCalendarTransition(before, after, minutes: minutes);
+  }
+
+  @override
+  Future<void> onSetClock(int hour, int minute) async {
+    state.setClock(hour, minute, clock: registry.calendarConfig.clock);
     await _emitLifecycle(
       EngineLifecycleEvent.onTimeAdvanced,
       metadata: <String, dynamic>{
-        'slots': slots,
         'day': state.day,
         'timeSlot': state.timeSlot,
+        'minuteOfDay': state.minuteOfDay,
+        'clock': calendar.clockText,
       },
     );
-    if (dayChanged) {
+  }
+
+  Future<void> _emitCalendarTransition(
+    CalendarSnapshot before,
+    CalendarSnapshot after, {
+    int? slots,
+    int? minutes,
+  }) async {
+    final transition = CalendarEngine.computeTransition(
+      config: registry.calendarConfig,
+      before: before,
+      after: after,
+    );
+
+    await _emitLifecycle(
+      EngineLifecycleEvent.onTimeAdvanced,
+      metadata: <String, dynamic>{
+        if (slots != null) 'slots': slots,
+        if (minutes != null) 'minutes': minutes,
+        'day': state.day,
+        'timeSlot': state.timeSlot,
+        'minuteOfDay': state.minuteOfDay,
+        'clock': after.clockText,
+      },
+    );
+
+    if (transition.dayChanged) {
       await _emitLifecycle(
         EngineLifecycleEvent.onDayChanged,
-        metadata: <String, dynamic>{'day': state.day},
+        metadata: <String, dynamic>{
+          'day': after.totalDay,
+          'daysElapsed': transition.daysElapsed,
+          'dateLabel': after.dateLabel,
+          'weekdayName': after.weekdayName,
+        },
+      );
+    }
+
+    if (transition.weekChanged) {
+      await _emitLifecycle(
+        EngineLifecycleEvent.onWeekChanged,
+        metadata: <String, dynamic>{
+          'weekNumber': after.weekNumber,
+          'day': after.totalDay,
+          'weekdayName': after.weekdayName,
+        },
+      );
+    }
+
+    if (transition.monthChanged) {
+      await _emitLifecycle(
+        EngineLifecycleEvent.onMonthChanged,
+        metadata: <String, dynamic>{
+          'year': after.year,
+          'month': after.month,
+          'monthName': after.monthName,
+        },
+      );
+    }
+
+    if (transition.seasonChanged) {
+      await _emitLifecycle(
+        EngineLifecycleEvent.onSeasonChanged,
+        metadata: <String, dynamic>{
+          'seasonIndex': after.seasonIndex,
+          'seasonName': after.seasonName,
+          'year': after.year,
+        },
+      );
+    }
+
+    if (transition.yearChanged) {
+      await _emitLifecycle(
+        EngineLifecycleEvent.onYearChanged,
+        metadata: <String, dynamic>{
+          'year': after.year,
+        },
+      );
+    }
+
+    if (transition.triggeredHolidays.isNotEmpty) {
+      await _emitLifecycle(
+        EngineLifecycleEvent.onHoliday,
+        metadata: <String, dynamic>{
+          'holidayIds': transition.triggeredHolidays.map((h) => h.id).toList(),
+          'holidayNames':
+              transition.triggeredHolidays.map((h) => h.name).toList(),
+          'day': after.totalDay,
+        },
       );
     }
   }

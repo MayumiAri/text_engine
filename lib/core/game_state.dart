@@ -1,3 +1,5 @@
+import 'calendar_system.dart';
+import 'dialogue_log.dart';
 import 'observable.dart';
 
 /// 地点定义（用于地图切换、场景描述与地点限定指令/事件）
@@ -223,12 +225,16 @@ class Character {
 /// 全局游戏状态（日期、时段、资金、地点、人物、背包、全局标志与事件进度）。
 /// 完整支持深拷贝与 JSON 序列化/反序列化，用于存档与读档恢复。
 class GameState with EngineObservable {
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   int schemaVersion = currentSchemaVersion;
   int day = 1;
   int timeSlot = 0;
   List<String> timeSlotNames = <String>['清晨', '午后', '黄昏', '深夜'];
+
+  /// 当日时钟分钟数（0 .. minutesPerDay-1；例如 `480` 表示 `08:00`）。
+  int minuteOfDay = 480;
+
   int money = 500;
   int turnCount = 0;
   String currentLocationId = 'start';
@@ -247,6 +253,12 @@ class GameState with EngineObservable {
 
   /// 事件冷却记录 (eventId -> 下次允许触发的 turnCount)
   final Map<String, int> eventCooldowns = <String, int>{};
+
+  /// 运行期动态日程/倒计时列表（随存档持久化；同 ID 会覆盖静态日程状态）
+  final List<CalendarSchedule> schedules = <CalendarSchedule>[];
+
+  /// 结构化剧情对话回看日志（随存档持久化，环形有界缓冲）
+  final DialogueLog dialogueLog = DialogueLog();
 
   /// 当前主角 (MASTER) & 当前交互目标 (TARGET)
   String masterId = 'player';
@@ -281,8 +293,8 @@ class GameState with EngineObservable {
     return timeSlotNames[timeSlot % timeSlotNames.length];
   }
 
-  /// 推进时间并反馈是否跨天
-  bool advanceTime([int slots = 1]) {
+  /// 推进离散时段并反馈是否跨天（若提供 [clockConfig]，会同步更新当日分钟时钟）
+  bool advanceTime([int slots = 1, ClockConfig? clockConfig]) {
     if (slots <= 0) return false;
     final slotsPerDay = timeSlotNames.isEmpty ? 4 : timeSlotNames.length;
     final previousDay = day;
@@ -291,8 +303,70 @@ class GameState with EngineObservable {
       timeSlot -= slotsPerDay;
       day += 1;
     }
+    if (clockConfig != null && clockConfig.enabled) {
+      minuteOfDay = clockConfig.startMinuteForSlot(timeSlot, slotsPerDay);
+    }
     notifyListeners();
     return day > previousDay;
+  }
+
+  /// 按分钟推进精确时钟并自动联动离散时段与跨天进位，返回跨越的天数。
+  int advanceMinutes(int minutes, {ClockConfig clock = const ClockConfig()}) {
+    if (minutes <= 0) return 0;
+    final total = minuteOfDay + minutes;
+    final daysPassed = total ~/ clock.minutesPerDay;
+    minuteOfDay = total % clock.minutesPerDay;
+    if (daysPassed > 0) {
+      day += daysPassed;
+    }
+    final slotsPerDay = timeSlotNames.isEmpty ? 4 : timeSlotNames.length;
+    timeSlot = clock.resolveSlotForMinute(minuteOfDay, slotsPerDay);
+    notifyListeners();
+    return daysPassed;
+  }
+
+  /// 直接设定当日时刻（小时 + 分钟），并同步更新对应离散时段。
+  void setClock(int hour, int minute, {ClockConfig clock = const ClockConfig()}) {
+    final raw = hour * clock.minutesPerHour + minute;
+    minuteOfDay = ((raw % clock.minutesPerDay) + clock.minutesPerDay) %
+        clock.minutesPerDay;
+    final slotsPerDay = timeSlotNames.isEmpty ? 4 : timeSlotNames.length;
+    timeSlot = clock.resolveSlotForMinute(minuteOfDay, slotsPerDay);
+    notifyListeners();
+  }
+
+  /// 添加或更新运行期动态日程（同 ID 覆盖更新）。
+  void upsertSchedule(CalendarSchedule schedule) {
+    final idx = schedules.indexWhere((s) => s.id == schedule.id);
+    if (idx >= 0) {
+      schedules[idx] = schedule;
+    } else {
+      schedules.add(schedule);
+    }
+    notifyListeners();
+  }
+
+  /// 标记某日程为已完成（若静态日程尚未写入运行期表，也可直接以 id 占位标记）。
+  void completeSchedule(String scheduleId, {String? title}) {
+    final idx = schedules.indexWhere((s) => s.id == scheduleId);
+    if (idx >= 0) {
+      schedules[idx] = schedules[idx].copyWith(completed: true);
+    } else {
+      schedules.add(
+        CalendarSchedule(
+          id: scheduleId,
+          title: title ?? scheduleId,
+          completed: true,
+        ),
+      );
+    }
+    notifyListeners();
+  }
+
+  /// 移除运行期动态日程。
+  void removeSchedule(String scheduleId) {
+    schedules.removeWhere((s) => s.id == scheduleId);
+    notifyListeners();
   }
 
   void incrementTurn() {
@@ -380,6 +454,7 @@ class GameState with EngineObservable {
     day = 1;
     timeSlot = 0;
     timeSlotNames = <String>['清晨', '午后', '黄昏', '深夜'];
+    minuteOfDay = 480;
     money = 500;
     turnCount = 0;
     currentLocationId = 'start';
@@ -388,12 +463,14 @@ class GameState with EngineObservable {
     inventory.clear();
     triggeredEvents.clear();
     eventCooldowns.clear();
+    schedules.clear();
+    dialogueLog.clear();
     masterId = 'player';
     targetId = null;
     notifyListeners();
   }
 
-  /// 将 JSON 快照还原到当前状态对象
+  /// 将 JSON 快照还原到当前状态对象（完整兼容 v1/v2 旧存档）
   void loadFromJson(Map<String, dynamic> json) {
     clearAll();
     schemaVersion = (json['schemaVersion'] as num?)?.toInt() ?? 1;
@@ -403,6 +480,7 @@ class GameState with EngineObservable {
     if (rawSlots != null && rawSlots.isNotEmpty) {
       timeSlotNames = rawSlots.map((e) => e.toString()).toList();
     }
+    minuteOfDay = (json['minuteOfDay'] as num?)?.toInt() ?? 480;
     money = (json['money'] as num?)?.toInt() ?? 0;
     turnCount = (json['turnCount'] as num?)?.toInt() ?? 0;
     currentLocationId = (json['currentLocationId'] as String?) ?? 'start';
@@ -433,6 +511,18 @@ class GameState with EngineObservable {
       eventCooldowns[key] = (val as num).toInt();
     });
 
+    final rawSchedules = (json['schedules'] as List<dynamic>?) ?? const <dynamic>[];
+    for (final item in rawSchedules) {
+      if (item is Map) {
+        schedules.add(
+          CalendarSchedule.fromJson(Map<String, dynamic>.from(item)),
+        );
+      }
+    }
+
+    final rawLog = json['dialogueLog'] as List<dynamic>?;
+    dialogueLog.loadFromJsonList(rawLog);
+
     notifyListeners();
   }
 
@@ -441,6 +531,7 @@ class GameState with EngineObservable {
     'day': day,
     'timeSlot': timeSlot,
     'timeSlotNames': timeSlotNames,
+    'minuteOfDay': minuteOfDay,
     'money': money,
     'turnCount': turnCount,
     'currentLocationId': currentLocationId,
@@ -451,5 +542,7 @@ class GameState with EngineObservable {
     'inventory': Map<String, int>.from(inventory),
     'triggeredEvents': triggeredEvents.toList(),
     'eventCooldowns': Map<String, int>.from(eventCooldowns),
+    'schedules': schedules.map((s) => s.toJson()).toList(),
+    'dialogueLog': dialogueLog.toJsonList(),
   };
 }

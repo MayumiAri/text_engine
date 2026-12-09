@@ -444,7 +444,7 @@ void main() {
       engine.sendInput(4);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.base('气力'), equals(350));
-      expect(engine.buffer.toPlainText(), contains('张顺飞在公交车上干飞马'));
+      expect(engine.buffer.toPlainText(), contains('精准拿捏滑落电竞椅的节奏'));
 
       engine.dispose();
     });
@@ -849,4 +849,282 @@ void main() {
       engine.dispose();
     });
   });
+
+  group('Smart Anchor Scroll, Extensible Calendar & Persistent DialogueLog', () {
+    test('TextBuffer preserves semantic top/anchor scroll directives across appended hub output and trims safely', () {
+      final buffer = TextBuffer(maxLines: 6);
+      buffer.clear();
+      final revAfterClear = buffer.scrollDirective.revision;
+      expect(buffer.scrollDirective.mode, equals(ScrollMode.top));
+      expect(buffer.scrollDirective.anchorLineIndex, equals(0));
+
+      // 追加正文与主场景内容，不应覆盖顶部锚点与版本号
+      buffer.printL('行动标题');
+      buffer.printL('剧情正文 1');
+      expect(buffer.scrollDirective.mode, equals(ScrollMode.top));
+      expect(buffer.scrollDirective.revision, equals(revAfterClear));
+
+      // 在选项回显处打锚点，随后继续打印多行，锚点应锁定在该行
+      buffer.markAnchor();
+      final anchorLine = buffer.scrollDirective.anchorLineIndex;
+      final revAfterAnchor = buffer.scrollDirective.revision;
+      expect(buffer.scrollDirective.mode, equals(ScrollMode.anchor));
+      expect(revAfterAnchor, greaterThan(revAfterClear));
+
+      buffer.printL('▸ 选择分支甲');
+      buffer.printL('回复正文 A');
+      expect(buffer.scrollDirective.anchorLineIndex, equals(anchorLine));
+      expect(buffer.scrollDirective.revision, equals(revAfterAnchor));
+
+      // 超过 maxLines 裁剪后，anchorLineIndex 仍安全落在合法区间内
+      for (int i = 0; i < 10; i++) {
+        buffer.printL('溢出测试行 $i');
+      }
+      expect(buffer.scrollDirective.anchorLineIndex, inInclusiveRange(0, buffer.lineCount - 1));
+    });
+
+    test('CalendarEngine supports Gregorian leap years, fantasy calendars, minute clock, schedules, and full lifecycle cascade', () async {
+      // 1. 验证公历闰年（2024 闰年 2/29 vs 2025 平年 3/1）
+      final leapCal = CalendarConfig.gregorian(startYear: 2024, startMonth: 2, startDay: 28);
+      final feb29 = CalendarEngine.resolveDate(leapCal, 2);
+      final mar1 = CalendarEngine.resolveDate(leapCal, 3);
+      expect(feb29.year, equals(2024));
+      expect(feb29.month, equals(2));
+      expect(feb29.dayOfMonth, equals(29));
+      expect(mar1.month, equals(3));
+      expect(mar1.dayOfMonth, equals(1));
+
+      final commonCal = CalendarConfig.gregorian(startYear: 2025, startMonth: 2, startDay: 28);
+      final commonNext = CalendarEngine.resolveDate(commonCal, 2);
+      expect(commonNext.month, equals(3));
+      expect(commonNext.dayOfMonth, equals(1));
+
+      // 2. 验证星港纪事内置奇幻星历、时钟与潮汐节倒计时
+      final starport = EraEngine();
+      starport.registerModuleFactory(starportChronicleGame.createModule);
+      await starport.start(skipTitle: true);
+      expect(starport.calendar.year, equals(412));
+      expect(starport.calendar.clockEnabled, isTrue);
+      expect(starport.calendar.clockText, equals('08:00'));
+      expect(starport.dateLabel, contains('星历 412年'));
+      expect(starport.daysUntilSchedule('tide_festival_countdown'), equals(4));
+      starport.dispose();
+
+      // 3. 验证分钟级时钟跨午夜自动触发 跨天/跨周/跨月/换季/跨年/节日 全部钩子 + 动态日程持久化
+      final firedEvents = <EngineLifecycleEvent>[];
+      final engine = EraEngine();
+      engine.registerModuleFactory(
+        () => _CalendarProbeModule(
+          onLifecycle: firedEvents.add,
+        ),
+      );
+      await engine.start(skipTitle: true);
+
+      // 开局：第 1 年 2 月（冬季）第 2 天（周二），时钟 22:30
+      expect(engine.calendar.year, equals(1));
+      expect(engine.calendar.month, equals(2));
+      expect(engine.calendar.dayOfMonth, equals(2));
+      expect(engine.calendar.weekdayName, equals('星二'));
+      expect(engine.calendar.seasonName, equals('冬'));
+      expect(engine.calendar.clockText, equals('22:30'));
+
+      // 推进 120 分钟 -> 跨午夜进入 第 2 年 1 月（春季）第 1 天（星一，新周 + 新月 + 换季 + 新年 + 新年节）
+      await engine.runNode(
+        Mutate((tx) => tx
+          ..advanceMinutes(120)
+          ..addSchedule(
+            const CalendarSchedule(
+              id: 'dyn_meeting',
+              title: '星际议会',
+              targetTotalDay: 5,
+            ),
+          )),
+      );
+
+      expect(engine.day, equals(2));
+      expect(engine.calendar.year, equals(2));
+      expect(engine.calendar.month, equals(1));
+      expect(engine.calendar.dayOfMonth, equals(1));
+      expect(engine.calendar.clockText, equals('00:30'));
+      expect(engine.isHoliday, isTrue);
+      expect(engine.daysUntilSchedule('dyn_meeting'), equals(3));
+
+      expect(
+        firedEvents,
+        containsAllInOrder(<EngineLifecycleEvent>[
+          EngineLifecycleEvent.onTimeAdvanced,
+          EngineLifecycleEvent.onDayChanged,
+          EngineLifecycleEvent.onWeekChanged,
+          EngineLifecycleEvent.onMonthChanged,
+          EngineLifecycleEvent.onSeasonChanged,
+          EngineLifecycleEvent.onYearChanged,
+          EngineLifecycleEvent.onHoliday,
+        ]),
+      );
+
+      engine.dispose();
+    });
+
+    test('DialogueLog captures story dialogue/narration/choices/checks, filters hub UI noise, persists in saves, and rolls back on hot-replay', () async {
+      final engine = EraEngine(rng: _SequenceRandom(<int>[15]));
+      engine.registerModuleFactory(starportChronicleGame.createModule);
+      await engine.start(skipTitle: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 主场景渲染本身不应向 DialogueLog 注入任何噪声条目
+      expect(engine.state.dialogueLog.isEmpty, isTrue);
+
+      // 执行 [002] 整理委托档案（包含旁白与状态变更）
+      engine.sendInput(2);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.state.dialogueLog.isNotEmpty, isTrue);
+      expect(
+        engine.state.dialogueLog.entries.any((e) => e.kind == LogEntryKind.chapter),
+        isTrue,
+      );
+      expect(
+        engine.state.dialogueLog.entries.any((e) => e.kind == LogEntryKind.narration),
+        isTrue,
+      );
+      expect(
+        engine.state.dialogueLog.entries.any((e) => e.text.contains('[901]')),
+        isFalse,
+      );
+
+      // 执行包含 Say / CheckNode / Menu 的自定义节点验证全类型收录
+      final menuFuture = engine.runNode(
+        Sequence([
+          const Say('艾莉亚', '今晚的海风很安静。', speakerColor: EngineColor.accent),
+          CheckNode(
+            request: const CheckRequest(
+              label: '星象观测',
+              abilityKey: '洞察',
+              difficulty: 12,
+            ),
+            builder: (_, __) => const Menu(
+              title: '回应艾莉亚',
+              options: <MenuOption>[
+                MenuOption(
+                  label: '递上热咖啡',
+                  next: Narrate('她微笑着接过了纸杯。'),
+                ),
+              ],
+            ),
+          ),
+        ]),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      engine.sendInput(0);
+      await menuFuture;
+
+      final kinds = engine.state.dialogueLog.entries.map((e) => e.kind).toSet();
+      expect(
+        kinds,
+        containsAll(<LogEntryKind>[
+          LogEntryKind.chapter,
+          LogEntryKind.dialogue,
+          LogEntryKind.narration,
+          LogEntryKind.check,
+          LogEntryKind.choice,
+        ]),
+      );
+
+      // 存档 JSON 往返持久化验证
+      final savedJson = engine.state.toJson();
+      final restored = GameState()..loadFromJson(savedJson);
+      expect(restored.dialogueLog.length, equals(engine.state.dialogueLog.length));
+      expect(
+        restored.dialogueLog.entries.any(
+          (e) => e.kind == LogEntryKind.dialogue && e.speaker == '艾莉亚',
+        ),
+        isTrue,
+      );
+
+      // 验证旧版 v2 存档 JSON（缺少 dialogueLog/schedules/minuteOfDay）无损兼容加载
+      final legacyV2Json = Map<String, dynamic>.from(savedJson)
+        ..['schemaVersion'] = 2
+        ..remove('dialogueLog')
+        ..remove('schedules')
+        ..remove('minuteOfDay');
+      final legacyState = GameState()..loadFromJson(legacyV2Json);
+      expect(legacyState.dialogueLog.isEmpty, isTrue);
+      expect(legacyState.minuteOfDay, equals(480));
+
+      // 验证断点热重放时不会重复叠加旧日志
+      final logCountBeforeReplay = engine.state.dialogueLog.length;
+      await engine.replayLastAction();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(engine.state.dialogueLog.length, lessThanOrEqualTo(logCountBeforeReplay));
+
+      engine.dispose();
+    });
+  });
+}
+
+/// 历法跨周期钩子探测模组（2 月制、每季 1 月、2 日周循环、用于单步跨午夜触发全套周期事件）
+class _CalendarProbeModule extends EraModule {
+  final void Function(EngineLifecycleEvent event) onLifecycle;
+
+  _CalendarProbeModule({required this.onLifecycle});
+
+  @override
+  String get id => 'calendar_probe';
+
+  @override
+  String get name => '历法测试模组';
+
+  @override
+  void onRegister(EraEngine engine) {
+    final reg = engine.registry;
+    reg.meta = const GameMeta(id: 'calendar_probe', title: '历法测试');
+    reg.initialState = const InitialStateConfig(
+      day: 1,
+      timeSlot: 3,
+      timeSlotNames: <String>['早', '午', '晚', '夜'],
+      startMinuteOfDay: 22 * 60 + 30, // 22:30
+      startLocationId: 'base',
+      masterId: 'hero',
+    );
+    reg.calendarConfig = CalendarConfig.fantasy(
+      yearPrefix: '测试历 ',
+      startYear: 1,
+      startMonth: 2,
+      startDay: 2,
+      startWeekdayIndex: 1, // 星二（2 日周的最后一天）
+      months: const <CalendarMonthDef>[
+        CalendarMonthDef(name: '初月', days: 2, seasonIndex: 0),
+        CalendarMonthDef(name: '末月', days: 2, seasonIndex: 1),
+      ],
+      weekdays: const <String>['星一', '星二'],
+      weekendIndices: const <int>{1},
+      seasons: const <String>['春', '冬'],
+      clock: const ClockConfig(
+        enabled: true,
+        startMinuteOfDay: 480,
+        slotStartMinutes: <int>[0, 360, 720, 1080],
+      ),
+      holidays: const <CalendarHoliday>[
+        CalendarHoliday(id: 'new_year', name: '新年庆典', month: 1, dayOfMonth: 1),
+      ],
+    );
+    reg.registerLocation(
+      const LocationDefinition(id: 'base', name: '观测塔', description: '历法观测点'),
+    );
+    reg.registerCharacter(Character(id: 'hero', name: '观测员'));
+
+    for (final evt in const <EngineLifecycleEvent>[
+      EngineLifecycleEvent.onTimeAdvanced,
+      EngineLifecycleEvent.onDayChanged,
+      EngineLifecycleEvent.onWeekChanged,
+      EngineLifecycleEvent.onMonthChanged,
+      EngineLifecycleEvent.onSeasonChanged,
+      EngineLifecycleEvent.onYearChanged,
+      EngineLifecycleEvent.onHoliday,
+    ]) {
+      engine.eventBus.on(evt, (_, __) {
+        onLifecycle(evt);
+        return const EmptyNode();
+      });
+    }
+  }
 }

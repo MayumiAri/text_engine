@@ -138,8 +138,58 @@ reg.uiConfig = GameUiConfig(
   mainSceneFactory: StationMainScene.new,
   // 可选：连标题页也可以整页替换
   // titleSceneFactory: StationTitleScene.new,
+
+  // 可选：控制终端阅读滚动策略（默认 smartAnchor：切场景回顶、行动/选项对齐新内容开头）
+  scrollPolicy: ConsoleScrollPolicy.smartAnchor,
+  // 也可选 ConsoleScrollPolicy.pauseBeforeHub（行动后停留按任意键再刷新主场景）
+  // 或 ConsoleScrollPolicy.alwaysBottom（经典终端底部跟随）
+
+  // 可选：剧情对话回看日志开关与容量上限（随存档自动持久化，桌面快捷键 L 唤起）
+  enableLog: true,
+  maxLogEntries: 300,
 );
 ```
+
+---
+
+## 4. 高扩展历法、时钟、节假日与日程系统 (`CalendarConfig`)
+
+引擎默认采用零配置向下兼容的 `CalendarConfig.dayCounter()`（`第 N 天 · 时段`），同时提供高度可插拔的历法与时钟配置，支持公历（自动算闰年与星期）、奇幻/科幻自定义历法、可选分钟级时钟、节假日与日程倒计时：
+
+```dart
+reg.calendarConfig = CalendarConfig.gregorian(
+  startYear: 2026,
+  startMonth: 9,
+  startDay: 1,
+  clock: const ClockConfig(
+    enabled: true,
+    startMinuteOfDay: 480, // 08:00
+    slotStartMinutes: [480, 780, 1080, 1320], // 清晨/午后/黄昏/深夜对应起始时刻
+  ),
+  holidays: const [
+    CalendarHoliday(id: 'new_year', name: '元旦', month: 1, dayOfMonth: 1),
+    CalendarHoliday(id: 'market_day', name: '周集市', everyNDays: 7, cycleOffset: 7),
+  ],
+  schedules: const [
+    CalendarSchedule(id: 'midterm', title: '期中考试', targetMonth: 10, targetDayOfMonth: 15),
+  ],
+);
+```
+
+在剧情节点、指令与事件中，随时可通过 `EraContext` 读取历法快照，或通过 `StateTx` 推进分钟/添加动态日程：
+
+- 读取：`ctx.calendar`（`year`/`month`/`dayOfMonth`/`weekdayName`/`seasonName`/`clockText`/`isHoliday`/`upcomingSchedules`）、`ctx.dateLabel`、`ctx.timeLabel`、`ctx.daysUntilSchedule('midterm')`、`ctx.daysUntilDate(month: 10, dayOfMonth: 15)`。
+- 修改：`tx.advanceTime(1)`（自动联动分钟时钟）、`tx.advanceMinutes(45)`（跨午夜自动跨天并更新时段）、`tx.setClock(19, 30)`、`tx.addSchedule(...)`、`tx.completeSchedule('midterm')`。
+- 生命周期钩子：除 `onTimeAdvanced` / `onDayChanged` 外，引擎会自动按顺序派发 `onWeekChanged`、`onMonthChanged`、`onSeasonChanged`、`onYearChanged` 与 `onHoliday`，均可用于 `engine.eventBus.on(...)` 与 `EraEvent(trigger: ...)`。
+
+---
+
+## 5. 剧情对话回看 Log (`DialogueLog`)
+
+引擎会在执行叙事节点（`Say`、`Narrate`、`Menu` 选项、`CheckNode` 检定、`Notice` 与章节/行动标题）时自动记录结构化日志，并天然过滤掉主场景状态条与商店/地图按钮菜单等界面噪声：
+
+- **存档与热重放一致**：日志直接保存在 `GameState.dialogueLog` 中，自动随 JSON 存档持久化；开发期触发「断点热重放」时也会同步回滚，绝不产生重复脏日志。
+- **内置唤起入口**：桌面端顶栏「回看」按钮与快捷键 `L`、移动端快捷区「回看」与右上菜单，以及自定义场景节点 `const OpenLogDialogNode()`。
 
 ---
 

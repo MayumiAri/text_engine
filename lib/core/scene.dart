@@ -522,9 +522,14 @@ class MainHubScene extends EraScene {
     final ui = services.registry.uiConfig;
     final target = ctx.target;
 
+    final cal = ctx.calendar;
+    final holidayTag =
+        cal.isHoliday ? ' · ${cal.holidayNames.join(' / ')}' : '';
+
     return Sequence([
       RuleLine(
-        title: '第 ${ctx.day} 天 · ${ctx.timeSlotName} · ${ctx.locationName}',
+        title:
+            '${cal.dateLabel} · ${cal.timeLabel}$holidayTag · ${ctx.locationName}',
       ),
       if (ctx.locationDescription.isNotEmpty)
         Narrate(ctx.locationDescription, color: EngineColor.muted),

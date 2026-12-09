@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../core/engine.dart';
 import 'console_view.dart';
 import 'dev_debug_toolbar.dart';
+import 'dialogue_log_dialog.dart';
 import 'save_load_dialog.dart';
 import 'status_sidebar.dart';
 import 'theme.dart';
@@ -16,6 +17,7 @@ import 'theme.dart';
 enum _MobileMenuAction {
   library,
   title,
+  log,
   save,
   toggleDev,
 }
@@ -52,12 +54,16 @@ class _GameShellState extends State<GameShell> {
     widget.engine.addListener(_refresh);
     widget.engine.state.addListener(_refresh);
     widget.engine.onRequestOpenSaveDialog = _openSaveDialog;
+    widget.engine.onRequestOpenLogDialog = _openLogDialog;
   }
 
   @override
   void dispose() {
     if (widget.engine.onRequestOpenSaveDialog == _openSaveDialog) {
       widget.engine.onRequestOpenSaveDialog = null;
+    }
+    if (widget.engine.onRequestOpenLogDialog == _openLogDialog) {
+      widget.engine.onRequestOpenLogDialog = null;
     }
     widget.engine.removeListener(_refresh);
     widget.engine.state.removeListener(_refresh);
@@ -71,6 +77,12 @@ class _GameShellState extends State<GameShell> {
   void _openSaveDialog() {
     if (!mounted) return;
     SaveLoadDialog.show(context, widget.engine);
+  }
+
+  void _openLogDialog() {
+    if (!mounted) return;
+    if (!widget.engine.registry.uiConfig.enableLog) return;
+    DialogueLogDialog.show(context, widget.engine);
   }
 
   void _openStatusDrawer() {
@@ -101,11 +113,20 @@ class _GameShellState extends State<GameShell> {
         widget.onExitToLibrary?.call();
       case _MobileMenuAction.title:
         widget.engine.start(skipTitle: false);
+      case _MobileMenuAction.log:
+        _openLogDialog();
       case _MobileMenuAction.save:
         _openSaveDialog();
       case _MobileMenuAction.toggleDev:
         _toggleDevToolbar(isCompact);
     }
+  }
+
+  bool _isTextInputFocused() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
   @override
@@ -120,10 +141,13 @@ class _GameShellState extends State<GameShell> {
         final state = widget.engine.state;
         final meta = widget.engine.registry.meta;
         final ui = widget.engine.registry.uiConfig;
+        final cal = widget.engine.calendar;
         final locationName = widget.engine.locationName;
         final sceneTitle = widget.engine.currentScene?.title ?? '';
         final moneySegment =
             ui.showCurrency ? ' · ${ui.formatMoney(state.money)}' : '';
+        final holidaySegment =
+            cal.isHoliday ? ' · ${cal.holidayNames.first}' : '';
 
         return Scaffold(
           key: _scaffoldKey,
@@ -157,19 +181,21 @@ class _GameShellState extends State<GameShell> {
                     ? _buildCompactAppBar(
                         title: meta.title,
                         subtitle: state.characters.isNotEmpty
-                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName$moneySegment'
+                            ? '${cal.dateLabel} · ${cal.timeLabel} · $locationName$moneySegment'
                             : meta.subtitle,
                         showDevBar: showDevBar,
+                        enableLog: ui.enableLog,
                         enableSave: ui.enableSave,
                       )
                     : _buildDesktopAppBar(
                         title: meta.title,
                         summary: state.characters.isNotEmpty
-                            ? '第 ${state.day} 天 · ${state.timeSlotName} · $locationName$moneySegment${sceneTitle.isEmpty ? '' : ' · $sceneTitle'}'
+                            ? '${cal.dateLabel} · ${cal.timeLabel}$holidaySegment · $locationName$moneySegment${sceneTitle.isEmpty ? '' : ' · $sceneTitle'}'
                             : meta.subtitle,
                         hasSession: state.characters.isNotEmpty,
                         isWide: isWide,
                         showDevBar: showDevBar,
+                        enableLog: ui.enableLog,
                         enableSave: ui.enableSave,
                       ),
               ),
@@ -192,6 +218,8 @@ class _GameShellState extends State<GameShell> {
                         onOpenStatusDrawer: !isWide ? _openStatusDrawer : null,
                         onOpenSaveDialog:
                             (isCompact && ui.enableSave) ? _openSaveDialog : null,
+                        onOpenLogDialog:
+                            (isCompact && ui.enableLog) ? _openLogDialog : null,
                       ),
                     ),
                     if (isWide) StatusSidebar(engine: widget.engine),
@@ -204,14 +232,19 @@ class _GameShellState extends State<GameShell> {
       },
     );
 
-    if (!kDebugMode) return content;
-
-    // 桌面端开发期全局快捷键：F5 手动热刷新，F6 断点重放上一步
+    // 全局快捷键：L 唤起剧情回看（输入法/文本框聚焦时放行），开发期支持 F5 热刷新 / F6 断点重放
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.f5): _handleManualHotReload,
-        const SingleActivator(LogicalKeyboardKey.f6): () =>
-            unawaited(widget.engine.replayLastAction()),
+        const SingleActivator(LogicalKeyboardKey.keyL): () {
+          if (!_isTextInputFocused()) {
+            _openLogDialog();
+          }
+        },
+        if (kDebugMode) ...{
+          const SingleActivator(LogicalKeyboardKey.f5): _handleManualHotReload,
+          const SingleActivator(LogicalKeyboardKey.f6): () =>
+              unawaited(widget.engine.replayLastAction()),
+        },
       },
       child: Focus(
         autofocus: true,
@@ -225,6 +258,7 @@ class _GameShellState extends State<GameShell> {
     required String title,
     required String subtitle,
     required bool showDevBar,
+    required bool enableLog,
     required bool enableSave,
   }) {
     return Row(
@@ -279,6 +313,11 @@ class _GameShellState extends State<GameShell> {
               value: _MobileMenuAction.title,
               child: Text('回到标题'),
             ),
+            if (enableLog)
+              const PopupMenuItem<_MobileMenuAction>(
+                value: _MobileMenuAction.log,
+                child: Text('剧情回看'),
+              ),
             if (enableSave)
               const PopupMenuItem<_MobileMenuAction>(
                 value: _MobileMenuAction.save,
@@ -308,6 +347,7 @@ class _GameShellState extends State<GameShell> {
     required bool hasSession,
     required bool isWide,
     required bool showDevBar,
+    required bool enableLog,
     required bool enableSave,
   }) {
     return Row(
@@ -371,6 +411,17 @@ class _GameShellState extends State<GameShell> {
               onPressed: () => widget.engine.start(skipTitle: false),
               child: const Text('标题', style: TextStyle(fontSize: 13)),
             ),
+            if (enableLog) ...[
+              const SizedBox(width: 2),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: ConsolePalette.textBody,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: _openLogDialog,
+                child: const Text('回看', style: TextStyle(fontSize: 13)),
+              ),
+            ],
             if (kDebugMode) ...[
               const SizedBox(width: 2),
               TextButton(

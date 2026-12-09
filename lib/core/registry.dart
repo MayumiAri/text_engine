@@ -1,3 +1,4 @@
+import 'calendar_system.dart';
 import 'era_command.dart';
 import 'era_node.dart';
 import 'event_system.dart';
@@ -27,6 +28,9 @@ class InitialStateConfig {
   final int day;
   final int timeSlot;
   final List<String> timeSlotNames;
+
+  /// 可选开局分钟数（若为 null，则按 `calendarConfig.clock.startMinuteForSlot(timeSlot, ...)` 自动推导）。
+  final int? startMinuteOfDay;
   final int money;
   final String startLocationId;
   final String masterId;
@@ -38,6 +42,7 @@ class InitialStateConfig {
     this.day = 1,
     this.timeSlot = 0,
     this.timeSlotNames = const <String>['清晨', '午后', '黄昏', '深夜'],
+    this.startMinuteOfDay,
     this.money = 500,
     this.startLocationId = 'start',
     this.masterId = 'player',
@@ -46,10 +51,18 @@ class InitialStateConfig {
     this.flags = const <String, dynamic>{},
   });
 
-  void applyTo(GameState state) {
+  void applyTo(GameState state, {CalendarConfig? calendarConfig}) {
     state.day = day;
     state.timeSlot = timeSlot;
     state.timeSlotNames = List<String>.from(timeSlotNames);
+    if (startMinuteOfDay != null) {
+      state.minuteOfDay = startMinuteOfDay!;
+    } else if (calendarConfig != null) {
+      state.minuteOfDay = calendarConfig.clock.startMinuteForSlot(
+        timeSlot,
+        timeSlotNames.isEmpty ? 4 : timeSlotNames.length,
+      );
+    }
     state.money = money;
     state.currentLocationId = startLocationId;
     state.masterId = masterId;
@@ -63,10 +76,11 @@ class InitialStateConfig {
   }
 }
 
-/// 统一内容注册中心：汇总单个游戏模组注册的元信息、初始状态、UI 配置、地点、角色、指令、物品、商店、事件与剧情。
+/// 统一内容注册中心：汇总单个游戏模组注册的元信息、初始状态、历法配置、UI 配置、地点、角色、指令、物品、商店、事件与剧情。
 class EngineRegistry {
   GameMeta meta = const GameMeta();
   InitialStateConfig initialState = const InitialStateConfig();
+  CalendarConfig calendarConfig = const CalendarConfig.dayCounter();
   GameUiConfig uiConfig = const GameUiConfig();
 
   final Map<String, LocationDefinition> _locations =
@@ -148,6 +162,7 @@ class EngineRegistry {
   void clear() {
     meta = const GameMeta();
     initialState = const InitialStateConfig();
+    calendarConfig = const CalendarConfig.dayCounter();
     uiConfig = const GameUiConfig();
     _locations.clear();
     _characterTemplates.clear();

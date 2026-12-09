@@ -50,6 +50,7 @@ class ChronicleGameModule extends EraModule {
       day: 1,
       timeSlot: 0,
       timeSlotNames: <String>['清晨', '午后', '黄昏', '深夜'],
+      startMinuteOfDay: 480,
       money: 480,
       startLocationId: 'harbor_square',
       masterId: 'player',
@@ -59,6 +60,48 @@ class ChronicleGameModule extends EraModule {
         'velvet_bookmark': 1,
       },
       flags: <String, dynamic>{'prologue_done': true},
+    );
+
+    // 可插拔历法与时钟示范：奇幻星历 + 四季 + 七日星周 + 分钟级时钟 + 节假日与日程倒计时
+    reg.calendarConfig = CalendarConfig.fantasy(
+      yearPrefix: '星历 ',
+      yearSuffix: '年',
+      startYear: 412,
+      startMonth: 1,
+      startDay: 1,
+      weekdays: const <String>['星一', '星二', '星三', '星四', '星五', '星六', '星日'],
+      weekendIndices: const <int>{5, 6},
+      seasons: const <String>['春潮', '星夏', '海雾', '霜冬'],
+      clock: const ClockConfig(
+        enabled: true,
+        startMinuteOfDay: 480,
+        slotStartMinutes: <int>[480, 780, 1080, 1320],
+      ),
+      holidays: const <CalendarHoliday>[
+        CalendarHoliday(
+          id: 'tide_festival',
+          name: '星港潮汐节',
+          description: '满潮灯火与星象仪式同时举行的港口盛典。',
+          month: 1,
+          dayOfMonth: 5,
+        ),
+        CalendarHoliday(
+          id: 'harbor_market_day',
+          name: '旧港大集市',
+          description: '每逢第 7 日旧港市集迎来远航商队。',
+          everyNDays: 7,
+          cycleOffset: 7,
+        ),
+      ],
+      schedules: const <CalendarSchedule>[
+        CalendarSchedule(
+          id: 'tide_festival_countdown',
+          title: '星港潮汐节盛典',
+          description: '前往钟楼与星港广场见证满潮仪式。',
+          targetMonth: 1,
+          targetDayOfMonth: 5,
+        ),
+      ],
     );
 
     // 游戏级 UI 自由度配置示范：

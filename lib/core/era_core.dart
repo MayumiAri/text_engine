@@ -10,11 +10,14 @@
 /// 核心模块导览：
 /// - 节点与状态读写：[EraNode]、[StatelessEraNode]、[EraContext]、[StateTx]、[Mutate]、[Eval]
 /// - 场景与可组合 HUD 积木：[EraScene]、[GameUiConfig]、[BaseMeter]、[CharacterBars]、[CommandButtonGroup]、[SystemNavBar]
+/// - 历法时钟与剧情回看：[CalendarConfig]、[CalendarSnapshot]、[ClockConfig]、[DialogueLog]、[LogEntry]
 /// - 内容注册与游戏模组：[EraEngine]、[EraModule]、[EngineRegistry]、[EraCommand]、[EraEvent]、[EraStory]、[GameEntry]
 /// - 玩法子系统：[CheckSystem]、[InventoryService]、[ShopService]、[SaveManager]
 library era_core;
 
+export 'calendar_system.dart';
 export 'check_system.dart';
+export 'dialogue_log.dart';
 export 'engine.dart';
 export 'era_command.dart';
 export 'era_node.dart';

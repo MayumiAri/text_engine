@@ -12,6 +12,18 @@ typedef BaseVisibilityPredicate = bool Function(
   String baseKey,
 );
 
+/// 终端控制台滚动与阅读节奏策略（可按游戏在 `GameUiConfig.scrollPolicy` 中自由切换）。
+enum ConsoleScrollPolicy {
+  /// 默认推荐：清屏/切场景自动回到顶部；执行行动或选择菜单后自动将新输出开头对齐至视口顶部，零回滑。
+  smartAnchor,
+
+  /// 行动结果停留模式：执行指令产生叙事输出后自动插入一次「按任意键继续」停留，确认后再刷新主场景，且切场景自动回顶。
+  pauseBeforeHub,
+
+  /// 经典终端底部跟随模式：每次输出均滚动至最新底端。
+  alwaysBottom,
+}
+
 /// 游戏级 UI 与自由度配置（挂载于 `EngineRegistry.uiConfig`）。
 ///
 /// 通过该配置，每款游戏无需改动引擎内核即可自由定制：
@@ -88,6 +100,18 @@ class GameUiConfig {
   /// 默认主场景扩展插槽：位于主场景底部（子系统导航之后）。
   final EraNodeBuilder? hubFooterBuilder;
 
+  /// 终端视口滚动与阅读节奏策略（默认 [ConsoleScrollPolicy.smartAnchor]）。
+  final ConsoleScrollPolicy scrollPolicy;
+
+  /// 是否启用剧情对话回看日志入口（顶栏/移动端底栏「回看」按钮与快捷键 `L`）。
+  final bool enableLog;
+
+  /// 剧情回看日志最大保留条数（环形裁剪，随存档持久化；设为 `0` 表示关闭记录，默认 `300`）。
+  final int maxLogEntries;
+
+  /// 是否在右侧状态栏展示今日节日与即将到来的日程倒计时（仅当游戏配置了节日/日程时显示）。
+  final bool showCalendarDetails;
+
   const GameUiConfig({
     this.showCurrency = true,
     this.currencyLabel = '资金',
@@ -106,6 +130,10 @@ class GameUiConfig {
     this.hubHeaderBuilder,
     this.hubStatusBuilder,
     this.hubFooterBuilder,
+    this.scrollPolicy = ConsoleScrollPolicy.smartAnchor,
+    this.enableLog = true,
+    this.maxLogEntries = 300,
+    this.showCalendarDetails = true,
   });
 
   /// 按游戏配置格式化金额文本（例如 `$480`、`480 信用点`）。
@@ -144,6 +172,10 @@ class GameUiConfig {
     EraNodeBuilder? hubHeaderBuilder,
     EraNodeBuilder? hubStatusBuilder,
     EraNodeBuilder? hubFooterBuilder,
+    ConsoleScrollPolicy? scrollPolicy,
+    bool? enableLog,
+    int? maxLogEntries,
+    bool? showCalendarDetails,
   }) {
     return GameUiConfig(
       showCurrency: showCurrency ?? this.showCurrency,
@@ -163,6 +195,10 @@ class GameUiConfig {
       hubHeaderBuilder: hubHeaderBuilder ?? this.hubHeaderBuilder,
       hubStatusBuilder: hubStatusBuilder ?? this.hubStatusBuilder,
       hubFooterBuilder: hubFooterBuilder ?? this.hubFooterBuilder,
+      scrollPolicy: scrollPolicy ?? this.scrollPolicy,
+      enableLog: enableLog ?? this.enableLog,
+      maxLogEntries: maxLogEntries ?? this.maxLogEntries,
+      showCalendarDetails: showCalendarDetails ?? this.showCalendarDetails,
     );
   }
 }

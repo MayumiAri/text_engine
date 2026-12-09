@@ -1,4 +1,5 @@
 import 'check_system.dart';
+import 'dialogue_log.dart';
 import 'era_command.dart';
 import 'era_node.dart';
 import 'text_buffer.dart';
@@ -14,6 +15,8 @@ abstract class NodeExecutionHost {
   Future<void> waitAnyKey({String prompt = '点击控制台或按回车继续...'});
 
   Future<void> onAdvanceTime(int slots);
+  Future<void> onAdvanceMinutes(int minutes);
+  Future<void> onSetClock(int hour, int minute);
   Future<void> onChangeLocation(String locationId);
 
   EraStory? getStory(String storyId);
@@ -24,7 +27,15 @@ abstract class NodeExecutionHost {
   Future<void> startNewGame();
   Future<bool> loadFromSlot(String slotId);
   void openSaveDialogFromScene();
+  void openLogDialogFromScene();
   void onBeforeRunStory(EraStory story);
+  void recordDialogueLog({
+    required LogEntryKind kind,
+    required String text,
+    String? speaker,
+    EngineColor? speakerColor,
+    String? detail,
+  });
 }
 
 /// 场景渲染时自动收集到的按钮路由绑定项
@@ -264,6 +275,10 @@ class EraNodeRunner {
     const maxSteps = 200;
 
     if (story.title.isNotEmpty) {
+      host.recordDialogueLog(
+        kind: LogEntryKind.chapter,
+        text: '剧情 · ${story.title}',
+      );
       host.buffer.drawLine(
         char: '─',
         title: '剧情 · ${story.title}',
@@ -331,11 +346,25 @@ class EraNodeRunner {
         final sep = itemEntry.lastIndexOf(':');
         final itemId = itemEntry.substring(0, sep);
         final count = itemEntry.substring(sep + 1);
-        buffer.printL('获得物品: ${ctx.itemName(itemId)} ×$count', EngineColor.amber);
+        final noticeText = '获得物品: ${ctx.itemName(itemId)} ×$count';
+        buffer.printL(noticeText, EngineColor.amber);
+        host.recordDialogueLog(
+          kind: LogEntryKind.notice,
+          detail: '获得物品',
+          text: '${ctx.itemName(itemId)} ×$count',
+        );
       }
 
       for (final slots in tx.pendingTimeAdvances) {
         await host.onAdvanceTime(slots);
+      }
+
+      for (final mins in tx.pendingMinuteAdvances) {
+        await host.onAdvanceMinutes(mins);
+      }
+
+      for (final clockSet in tx.pendingClockSets) {
+        await host.onSetClock(clockSet.hour, clockSet.minute);
       }
 
       for (final locId in tx.pendingLocationMoves) {
@@ -349,6 +378,18 @@ class EraNodeRunner {
       if (node.printBreakdown) {
         host.checks.printResult(buffer, result);
       }
+      final outcomeText = switch (result.outcome) {
+        CheckOutcome.criticalSuccess => '大成功',
+        CheckOutcome.success => '成功',
+        CheckOutcome.failure => '失败',
+        CheckOutcome.criticalFailure => '大失败',
+      };
+      host.recordDialogueLog(
+        kind: LogEntryKind.check,
+        detail: '${result.label} · $outcomeText',
+        text:
+            '总计 ${result.total} / 难度 ${result.difficulty}（掷骰 ${result.diceTotal}）',
+      );
       return _executeNode(node.builder(host.context, result), host, inline: false);
     }
 
@@ -381,12 +422,20 @@ class EraNodeRunner {
         }
       }
 
+      // 将阅读锚点对齐到本次选择回显行，确保后续剧情与回复从顶部自然展开
+      buffer.markAnchor();
       buffer.printL('▸ ${picked.label}', EngineColor.muted);
+      host.recordDialogueLog(
+        kind: LogEntryKind.choice,
+        text: picked.label,
+        detail: node.title,
+      );
       return _executeNode(picked.next, host, inline: false);
     }
 
     if (node is Pause) {
       await host.waitAnyKey(prompt: node.prompt);
+      buffer.markAnchor();
       return null;
     }
 
@@ -442,8 +491,40 @@ class EraNodeRunner {
       return null;
     }
 
+    if (node is OpenLogDialogNode) {
+      host.openLogDialogFromScene();
+      return null;
+    }
+
+    _recordNarrativeLeaf(node, host);
     _renderOutputLeaf(node, buffer, inline: inline);
     return null;
+  }
+
+  /// 仅在执行叙事节点（而非渲染主场景/菜单场景）时记录结构化剧情回看日志。
+  void _recordNarrativeLeaf(EraNode node, NodeExecutionHost host) {
+    if (node is Say) {
+      host.recordDialogueLog(
+        kind: LogEntryKind.dialogue,
+        speaker: node.speaker,
+        speakerColor: node.speakerColor,
+        text: node.text,
+      );
+    } else if (node is Narrate) {
+      final trimmed = node.text.trim();
+      if (trimmed.isNotEmpty && trimmed != '·') {
+        host.recordDialogueLog(
+          kind: LogEntryKind.narration,
+          text: trimmed,
+        );
+      }
+    } else if (node is Notice) {
+      host.recordDialogueLog(
+        kind: LogEntryKind.notice,
+        detail: node.title,
+        text: node.message,
+      );
+    }
   }
 
   void _renderOutputLeaf(EraNode node, TextBuffer buffer, {required bool inline}) {

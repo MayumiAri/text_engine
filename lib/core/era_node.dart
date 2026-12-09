@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'calendar_system.dart';
 import 'check_system.dart';
 import 'game_state.dart';
 import 'text_span.dart';
@@ -38,9 +39,36 @@ abstract class EraContext {
   int get day => state.day;
   int get timeSlot => state.timeSlot;
   String get timeSlotName => state.timeSlotName;
+  int get minuteOfDay => state.minuteOfDay;
   int get money => state.money;
   int get turnCount => state.turnCount;
   String get locationId => state.currentLocationId;
+
+  /// 当前完整历法与时钟快照（包含年/月/日/星期/季节/时钟/今日节日/日程倒计时）。
+  CalendarSnapshot get calendar;
+
+  /// 格式化后的当前日期标签（纯天数游戏为 `第 N 天`，历法游戏如 `星历 412年 朔月3日 星三`）。
+  String get dateLabel => calendar.dateLabel;
+
+  /// 格式化后的当前时刻/时段标签（如 `夜晚` 或 `09:30 上午`）。
+  String get timeLabel => calendar.timeLabel;
+
+  /// 今日是否命中任意节日规则。
+  bool get isHoliday => calendar.isHoliday;
+
+  /// 距离指定绝对天数 [targetTotalDay] 剩余天数。
+  int daysUntilDay(int targetTotalDay) => targetTotalDay - day;
+
+  /// 距离指定 [scheduleId] 日程的剩余天数（不存在则返回 `null`）。
+  int? daysUntilSchedule(String scheduleId) =>
+      calendar.daysUntilSchedule(scheduleId);
+
+  /// 距离指定历法月日（或年月日）的剩余天数（纯天数模式下返回 `null`）。
+  int? daysUntilDate({
+    int? year,
+    required int month,
+    required int dayOfMonth,
+  });
 
   String get locationName;
   String get locationDescription;
@@ -123,12 +151,19 @@ abstract class EraContext {
 class StateTx {
   final GameState state;
   final List<int> _pendingTimeAdvances = <int>[];
+  final List<int> _pendingMinuteAdvances = <int>[];
+  final List<({int hour, int minute})> _pendingClockSets =
+      <({int hour, int minute})>[];
   final List<String> _pendingLocationMoves = <String>[];
   final List<String> _pendingItemNotices = <String>[];
 
   StateTx(this.state);
 
   List<int> get pendingTimeAdvances => List.unmodifiable(_pendingTimeAdvances);
+  List<int> get pendingMinuteAdvances =>
+      List.unmodifiable(_pendingMinuteAdvances);
+  List<({int hour, int minute})> get pendingClockSets =>
+      List.unmodifiable(_pendingClockSets);
   List<String> get pendingLocationMoves =>
       List.unmodifiable(_pendingLocationMoves);
   List<String> get pendingItemNotices => List.unmodifiable(_pendingItemNotices);
@@ -214,6 +249,31 @@ class StateTx {
 
   void advanceTime([int slots = 1]) {
     if (slots > 0) _pendingTimeAdvances.add(slots);
+  }
+
+  /// 按分钟推进精确时钟（自动更新对应离散时段，跨午夜时依次派发跨天/跨周/跨月/换季/跨年/节日钩子）。
+  void advanceMinutes(int minutes) {
+    if (minutes > 0) _pendingMinuteAdvances.add(minutes);
+  }
+
+  /// 直接设定当日时刻（例如 `tx.setClock(19, 30)`）。
+  void setClock(int hour, int minute) {
+    _pendingClockSets.add((hour: hour, minute: minute));
+  }
+
+  /// 添加或更新一条运行期动态日程/倒计时（随存档自动保存）。
+  void addSchedule(CalendarSchedule schedule) {
+    state.upsertSchedule(schedule);
+  }
+
+  /// 将指定 ID 的日程标记为已完成。
+  void completeSchedule(String scheduleId, {String? title}) {
+    state.completeSchedule(scheduleId, title: title);
+  }
+
+  /// 移除指定 ID 的运行期动态日程。
+  void removeSchedule(String scheduleId) {
+    state.removeSchedule(scheduleId);
   }
 
   void moveTo(String locationId) {
@@ -537,4 +597,9 @@ class LoadSlotNode extends EraNode {
 
 class OpenSaveDialogNode extends EraNode {
   const OpenSaveDialogNode();
+}
+
+/// 打开剧情对话回看日志弹窗节点（供自定义场景或主场景扩展按钮调用）。
+class OpenLogDialogNode extends EraNode {
+  const OpenLogDialogNode();
 }

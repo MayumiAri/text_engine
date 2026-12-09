@@ -1,19 +1,82 @@
 import 'observable.dart';
 import 'text_span.dart';
 
+/// 终端视口语义滚动模式（由核心引擎驱动，Flutter 控制台按需精确对齐）。
+enum ScrollMode {
+  /// 定位到缓冲区最顶部（适用于清屏后的场景切换、标题页、移动列表等）。
+  top,
+
+  /// 将指定 [ScrollDirective.anchorLineIndex] 锚点行对齐至视口顶部留白处（适用于行动输出与选项回复）。
+  anchor,
+
+  /// 滚动到缓冲区最底部（适用于传统终端流式追踪模式）。
+  bottom,
+}
+
+/// 终端缓冲区对外发布的最新滚动指令。
+class ScrollDirective {
+  final int revision;
+  final ScrollMode mode;
+  final int anchorLineIndex;
+
+  const ScrollDirective({
+    required this.revision,
+    required this.mode,
+    required this.anchorLineIndex,
+  });
+}
+
 /// 文本缓冲区，管理控制台的所有输出行。
-/// 支持最大行数裁剪、批量更新抑制频繁刷新、清行与丰富 ERA 输出指令。
+/// 支持最大行数裁剪、批量更新抑制频繁刷新、清行、语义阅读锚点与丰富 ERA 输出指令。
 class TextBuffer with EngineObservable {
   final int maxLines;
   final List<List<EngineSpan>> _lines = <List<EngineSpan>>[<EngineSpan>[]];
   int _batchDepth = 0;
   bool _dirty = false;
 
+  int _scrollRevision = 0;
+  ScrollMode _scrollMode = ScrollMode.top;
+  int _anchorLineIndex = 0;
+
   TextBuffer({this.maxLines = 600});
 
   int get lineCount => _lines.length;
 
   List<List<EngineSpan>> get lines => List<List<EngineSpan>>.unmodifiable(_lines);
+
+  /// 当前有效的语义滚动锚点指令（供 `ConsoleView` 精确对齐视口）。
+  ScrollDirective get scrollDirective => ScrollDirective(
+        revision: _scrollRevision,
+        mode: _scrollMode,
+        anchorLineIndex: _anchorLineIndex.clamp(
+          0,
+          _lines.isEmpty ? 0 : _lines.length - 1,
+        ),
+      );
+
+  /// 在当前写入位置（或指定行）打上语义阅读锚点，通知视口将新输出开头对齐至屏幕上方。
+  void markAnchor({int? lineIndex}) {
+    final target = lineIndex ?? (_lines.isEmpty ? 0 : _lines.length - 1);
+    _anchorLineIndex = target.clamp(0, _lines.isEmpty ? 0 : _lines.length - 1);
+    _scrollMode = ScrollMode.anchor;
+    _scrollRevision++;
+    _markDirty();
+  }
+
+  /// 显式请求视口回到顶部（0.0）。
+  void requestScrollTop() {
+    _anchorLineIndex = 0;
+    _scrollMode = ScrollMode.top;
+    _scrollRevision++;
+    _markDirty();
+  }
+
+  /// 显式请求视口滚动到最底部。
+  void requestScrollBottom() {
+    _scrollMode = ScrollMode.bottom;
+    _scrollRevision++;
+    _markDirty();
+  }
 
   /// 批量写入文本，结束时仅触发一次 UI 刷新。
   void batch(void Function() action) {
@@ -42,6 +105,10 @@ class TextBuffer with EngineObservable {
     if (_lines.length > maxLines) {
       final overflow = _lines.length - maxLines;
       _lines.removeRange(0, overflow);
+      _anchorLineIndex = (_anchorLineIndex - overflow).clamp(
+        0,
+        _lines.isEmpty ? 0 : _lines.length - 1,
+      );
     }
   }
 
@@ -231,10 +298,13 @@ class TextBuffer with EngineObservable {
     _markDirty();
   }
 
-  /// 清屏 (REDRAW / CLEAR)
+  /// 清屏 (REDRAW / CLEAR)，自动将阅读锚点重置至顶部
   void clear() {
     _lines.clear();
     _lines.add(<EngineSpan>[]);
+    _anchorLineIndex = 0;
+    _scrollMode = ScrollMode.top;
+    _scrollRevision++;
     _markDirty();
   }
 

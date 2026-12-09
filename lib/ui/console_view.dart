@@ -4,17 +4,20 @@ import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/era_node.dart';
+import '../core/text_buffer.dart';
 import '../core/text_span.dart';
+import '../core/ui_config.dart';
 import 'theme.dart';
 
 /// 现代 ERA 文字控制台视图：
-/// 顶部/主体为富文本终端流，下方集成分类快捷指令栏与经典命令行编号输入框。
+/// 顶部/主体为富文本终端流（支持语义阅读锚点精准对齐），下方集成分类快捷指令栏与经典命令行编号输入框。
 /// 在移动窄屏模式下自动切换为拇指优先的底部交互区与自适应数值进度条，确保零横向溢出。
 class ConsoleView extends StatefulWidget {
   final EraEngine engine;
   final bool isCompact;
   final VoidCallback? onOpenStatusDrawer;
   final VoidCallback? onOpenSaveDialog;
+  final VoidCallback? onOpenLogDialog;
 
   const ConsoleView({
     super.key,
@@ -22,6 +25,7 @@ class ConsoleView extends StatefulWidget {
     this.isCompact = false,
     this.onOpenStatusDrawer,
     this.onOpenSaveDialog,
+    this.onOpenLogDialog,
   });
 
   @override
@@ -32,13 +36,17 @@ class _ConsoleViewState extends State<ConsoleView> {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _inputController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
+  final GlobalKey _anchorLineKey = GlobalKey();
 
   String _selectedCategory = '全部';
   bool _quickActionsExpanded = true;
+  int _lastAppliedScrollRevision = -1;
+  bool _showScrollToBottom = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_updateScrollToBottomVisibility);
     widget.engine.buffer.addListener(_onBufferChanged);
     widget.engine.addListener(_onEngineChanged);
   }
@@ -51,11 +59,13 @@ class _ConsoleViewState extends State<ConsoleView> {
       oldWidget.engine.removeListener(_onEngineChanged);
       widget.engine.buffer.addListener(_onBufferChanged);
       widget.engine.addListener(_onEngineChanged);
+      _lastAppliedScrollRevision = -1;
     }
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_updateScrollToBottomVisibility);
     widget.engine.buffer.removeListener(_onBufferChanged);
     widget.engine.removeListener(_onEngineChanged);
     _scrollController.dispose();
@@ -64,10 +74,20 @@ class _ConsoleViewState extends State<ConsoleView> {
     super.dispose();
   }
 
+  void _updateScrollToBottomVisibility() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final shouldShow = pos.maxScrollExtent > 120 &&
+        (pos.maxScrollExtent - pos.pixels) > 120;
+    if (shouldShow != _showScrollToBottom) {
+      setState(() => _showScrollToBottom = shouldShow);
+    }
+  }
+
   void _onBufferChanged() {
     if (!mounted) return;
     setState(() {});
-    _autoScroll();
+    _applySmartScroll();
   }
 
   void _onEngineChanged() {
@@ -75,16 +95,56 @@ class _ConsoleViewState extends State<ConsoleView> {
     setState(() {});
   }
 
-  void _autoScroll() {
+  void _applySmartScroll() {
+    final policy = widget.engine.registry.uiConfig.scrollPolicy;
+    final directive = widget.engine.buffer.scrollDirective;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-        );
+      if (!mounted || !_scrollController.hasClients) return;
+
+      if (policy == ConsoleScrollPolicy.alwaysBottom) {
+        _lastAppliedScrollRevision = directive.revision;
+        _scrollToBottom();
+        return;
       }
+
+      // smartAnchor / pauseBeforeHub：仅在产生新的语义滚动指令时定位视口，
+      // 防止随后追加的 MainHubScene 把刚触发的剧情/选项对话挤出可视区。
+      if (directive.revision == _lastAppliedScrollRevision) {
+        _updateScrollToBottomVisibility();
+        return;
+      }
+      _lastAppliedScrollRevision = directive.revision;
+
+      switch (directive.mode) {
+        case ScrollMode.top:
+          _scrollController.jumpTo(0.0);
+        case ScrollMode.anchor:
+          final anchorCtx = _anchorLineKey.currentContext;
+          if (anchorCtx != null) {
+            Scrollable.ensureVisible(
+              anchorCtx,
+              alignment: 0.04,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+            );
+          } else {
+            _scrollController.jumpTo(0.0);
+          }
+        case ScrollMode.bottom:
+          _scrollToBottom();
+      }
+      _updateScrollToBottomVisibility();
     });
+  }
+
+  void _scrollToBottom() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      _scrollController.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _submitInput(String raw) {
@@ -118,33 +178,97 @@ class _ConsoleViewState extends State<ConsoleView> {
         ? quickActions
         : quickActions.where((a) => a.category == activeCategory).toList();
 
+    final directive = widget.engine.buffer.scrollDirective;
+    final anchorIndex = directive.mode == ScrollMode.anchor
+        ? directive.anchorLineIndex
+        : -1;
+
     return ColoredBox(
       color: ConsolePalette.canvas,
       child: Column(
         children: [
-          // 1. 富文本终端滚动流
+          // 1. 富文本终端滚动流（支持像素级精准阅读锚点对齐与跨行文本复制）
           Expanded(
-            child: MouseRegion(
-              cursor: widget.engine.isWaitingAnyKey
-                  ? SystemMouseCursors.click
-                  : MouseCursor.defer,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: widget.engine.isWaitingAnyKey
-                    ? () => widget.engine.sendInput('__continue__')
-                    : null,
-                child: SelectionArea(
-                  child: ListView.builder(
-                    controller: _scrollController,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.isCompact ? 14 : 24,
-                      vertical: widget.isCompact ? 14 : 20,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: MouseRegion(
+                    cursor: widget.engine.isWaitingAnyKey
+                        ? SystemMouseCursors.click
+                        : MouseCursor.defer,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: widget.engine.isWaitingAnyKey
+                          ? () => widget.engine.sendInput('__continue__')
+                          : null,
+                      child: SelectionArea(
+                        child: SingleChildScrollView(
+                          controller: _scrollController,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: widget.isCompact ? 14 : 24,
+                            vertical: widget.isCompact ? 14 : 20,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (int i = 0; i < lines.length; i++)
+                                i == anchorIndex
+                                    ? KeyedSubtree(
+                                        key: _anchorLineKey,
+                                        child: _buildLine(lines[i]),
+                                      )
+                                    : _buildLine(lines[i]),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                    itemCount: lines.length,
-                    itemBuilder: (context, index) => _buildLine(lines[index]),
                   ),
                 ),
-              ),
+                if (_showScrollToBottom)
+                  Positioned(
+                    right: widget.isCompact ? 12 : 20,
+                    bottom: 12,
+                    child: Material(
+                      color: ConsolePalette.panelElevated,
+                      borderRadius: BorderRadius.circular(6),
+                      child: InkWell(
+                        mouseCursor: SystemMouseCursors.click,
+                        onTap: _scrollToBottom,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: ConsolePalette.border),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.south,
+                                size: 13,
+                                color: ConsolePalette.accent,
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                '回到底部',
+                                style: TextStyle(
+                                  color: ConsolePalette.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
 
@@ -450,8 +574,30 @@ class _ConsoleViewState extends State<ConsoleView> {
                             ),
                           ),
                   ),
+                  if (compact && widget.onOpenLogDialog != null) ...[
+                    const SizedBox(width: 6),
+                    InkWell(
+                      mouseCursor: SystemMouseCursors.click,
+                      onTap: widget.onOpenLogDialog,
+                      borderRadius: BorderRadius.circular(6),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        child: Text(
+                          '回看',
+                          style: TextStyle(
+                            color: ConsolePalette.accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (compact) ...[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
                     InkWell(
                       mouseCursor: SystemMouseCursors.click,
                       onTap: () => setState(

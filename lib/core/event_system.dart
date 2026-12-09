@@ -20,6 +20,21 @@ enum EngineLifecycleEvent {
   /// 时段跨过当日上限进入新的一天时触发。
   onDayChanged,
 
+  /// 跨过星期周期进入新的一周时触发（`metadata` 含 `weekNumber`、`date`）。
+  onWeekChanged,
+
+  /// 跨入新月份时触发（`metadata` 含 `year`、`month`、`monthName`）。
+  onMonthChanged,
+
+  /// 季节交替时触发（`metadata` 含 `seasonIndex`、`seasonName`）。
+  onSeasonChanged,
+
+  /// 跨入新历法年份时触发（`metadata` 含 `year`）。
+  onYearChanged,
+
+  /// 进入包含一个或多个节假日的新一天时触发（`metadata` 含 `holidayIds`、`holidayNames`）。
+  onHoliday,
+
   /// 通过 `tx.moveTo(...)` 或调试瞬移切换地点后触发（`metadata` 含 `from`、`to`）。
   onLocationChanged,
 
