@@ -66,33 +66,6 @@ class CheckRequest {
     this.flatModifier = 0,
     this.talentBonuses = const <String, int>{},
   });
-
-  factory CheckRequest.fromJson(Map<String, dynamic> json) {
-    final rawTalents = (json['talentBonuses'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
-    return CheckRequest(
-      label: (json['label'] as String?) ?? '${json['ability'] ?? '属性'}检定',
-      actor: (json['actor'] as String?) ?? 'master',
-      abilityKey: (json['ability'] as String?) ?? (json['abilityKey'] as String?) ?? '',
-      difficulty: (json['difficulty'] as num?)?.toInt() ?? 12,
-      diceCount: (json['diceCount'] as num?)?.toInt() ?? 1,
-      diceSides: (json['diceSides'] as num?)?.toInt() ?? 20,
-      abilityMultiplier: (json['abilityMultiplier'] as num?)?.toInt() ?? 2,
-      flatModifier: (json['flatModifier'] as num?)?.toInt() ?? 0,
-      talentBonuses: rawTalents.map((k, v) => MapEntry(k, (v as num).toInt())),
-    );
-  }
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-    'label': label,
-    'actor': actor,
-    'abilityKey': abilityKey,
-    'difficulty': difficulty,
-    'diceCount': diceCount,
-    'diceSides': diceSides,
-    'abilityMultiplier': abilityMultiplier,
-    'flatModifier': flatModifier,
-    'talentBonuses': talentBonuses,
-  };
 }
 
 /// 属性检定详细结果（保留透明公式明细，便于在控制台输出与单元测试断言）

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:text_engine/core/era_core.dart';
 import 'package:text_engine/sample_game/chronicle_module.dart';
 
-/// 固定输出序列的确定性随机数生成器，确保检定测试 100% 可复现。
+/// 确定性随机数序列，确保属性检定测试 100% 可复现。
 class _SequenceRandom implements Random {
   final List<int> _values;
   int _index = 0;
@@ -53,7 +53,7 @@ void main() {
     });
   });
 
-  group('GameState serialization', () {
+  group('GameState save serialization', () {
     test('round-trips characters, inventory, flags, and cooldowns via JSON', () {
       final state = GameState();
       state.day = 4;
@@ -71,8 +71,7 @@ void main() {
       hero.equipment['饰品'] = 'brass_monocle';
       state.characters['player'] = hero;
 
-      final json = state.toJson();
-      final restored = GameState()..loadFromJson(json);
+      final restored = GameState()..loadFromJson(state.toJson());
 
       expect(restored.day, equals(4));
       expect(restored.timeSlot, equals(2));
@@ -88,14 +87,13 @@ void main() {
     });
   });
 
-  group('CheckSystem, Inventory & Shop', () {
-    test('CheckSystem incorporates ability, equipment, and talent bonuses', () async {
-      // nextInt(20) 返回 9 => 掷骰值为 10
+  group('Declarative EraNode DSL, CheckNode, Differentiated Items & Shop', () {
+    test('CheckSystem and CheckNode incorporate ability, equipment, and talent bonuses', () async {
+      // nextInt(20) => 9 => 掷骰 10
       final engine = EraEngine(rng: _SequenceRandom(<int>[9]));
       engine.registerModule(ChronicleGameModule());
       await engine.start(skipTitle: true);
 
-      // 给主角添加装备并穿戴（黄铜星图单片镜：洞察 +2）
       engine.state.addItem('brass_monocle', 1);
       final equipRes = engine.inventoryService.equipItem(
         'brass_monocle',
@@ -103,8 +101,9 @@ void main() {
         engine.state,
       );
       expect(equipRes.ok, isTrue);
+      expect(engine.effectiveAbl('洞察'), equals(5));
 
-      // 掷骰 10 + (洞察3 + 装备2)*2 (=10) + 特质敏锐(+2) = 22 >= DC 20 => 成功
+      // 掷骰 10 + (洞察3 + 装备2)*2 (=10) + 敏锐(+2) = 22 >= DC 20
       final result = engine.checks.perform(
         engine.state,
         const CheckRequest(
@@ -124,84 +123,127 @@ void main() {
       engine.dispose();
     });
 
-    test('Shop buy/sell and consumable/gift item usage update state accurately', () async {
+    test('Item onUse switch expression reacts differently per companion & Shop buy/sell works', () async {
       final engine = EraEngine();
       engine.registerModule(ChronicleGameModule());
       await engine.start(skipTitle: true);
 
+      // 给艾莉亚赠送书签 -> 好感 +45
+      final ariaFavorBefore = engine.targetBase('好感度');
+      final giftAria = await engine.useItemFromUi('velvet_bookmark');
+      expect(giftAria.ok, isTrue);
+      expect(engine.targetBase('好感度'), equals(ariaFavorBefore + 45));
+
+      // 切换目标为凯尔，再赠送书签 -> 好感 +20
+      engine.switchTarget('kael');
+      engine.state.addItem('velvet_bookmark', 1);
+      final kaelFavorBefore = engine.targetBase('好感度');
+      final giftKael = await engine.useItemFromUi('velvet_bookmark');
+      expect(giftKael.ok, isTrue);
+      expect(engine.targetBase('好感度'), equals(kaelFavorBefore + 20));
+
+      // 商店买卖
       final shop = engine.registry.getShop('old_market_shop')!;
       final coffeeEntry = shop.entries.firstWhere((e) => e.itemId == 'amber_coffee');
-      final moneyBefore = engine.state.money;
-      final coffeeBefore = engine.state.getItemCount('amber_coffee');
+      final moneyBefore = engine.money;
+      final coffeeBefore = engine.itemCount('amber_coffee');
 
-      final buyFb = engine.shopService.buy(shop, coffeeEntry, engine.state);
-      expect(buyFb.ok, isTrue);
-      expect(engine.state.money, equals(moneyBefore - 60));
-      expect(engine.state.getItemCount('amber_coffee'), equals(coffeeBefore + 1));
+      expect(engine.shopService.buy(shop, coffeeEntry, engine).ok, isTrue);
+      expect(engine.money, equals(moneyBefore - 60));
+      expect(engine.itemCount('amber_coffee'), equals(coffeeBefore + 1));
 
-      final sellFb = engine.shopService.sell(shop, 'amber_coffee', engine.state);
-      expect(sellFb.ok, isTrue);
-      expect(engine.state.money, equals(moneyBefore - 30));
-      expect(engine.state.getItemCount('amber_coffee'), equals(coffeeBefore));
+      expect(engine.shopService.sell(shop, 'amber_coffee', engine.state).ok, isTrue);
+      expect(engine.money, equals(moneyBefore - 30));
+      expect(engine.itemCount('amber_coffee'), equals(coffeeBefore));
 
-      // 赠礼提升目标好感度
-      final favorBefore = engine.state.target!.getBase('好感度').current;
-      final giftFb = await engine.useItemFromUi('velvet_bookmark');
-      expect(giftFb.ok, isTrue);
-      expect(engine.state.target!.getBase('好感度').current, equals(favorBefore + 35));
+      engine.dispose();
+    });
+
+    test('NodeBuilder evaluates lazily after Mutate within the same Sequence', () async {
+      final engine = EraEngine();
+      engine.registerModule(ChronicleGameModule());
+      await engine.start(skipTitle: true);
+
+      int observedAfterMutate = -1;
+      await engine.runNode(
+        Sequence([
+          Mutate((tx) => tx.money(250)),
+          NodeBuilder((ctx) {
+            observedAfterMutate = ctx.money;
+            return Narrate('最新资金：${ctx.money}');
+          }),
+        ]),
+      );
+
+      expect(observedAfterMutate, equals(480 + 250));
+      expect(engine.buffer.toPlainText(), contains('最新资金：730'));
 
       engine.dispose();
     });
   });
 
-  group('EraEngine end-to-end flows, events & saves', () {
-    test('executes JSON command, triggers location event script, and supports save/load JSON', () async {
+  group('EraEngine end-to-end declarative scenes, stories, events & saves', () {
+    test('routes scene ActionButtons, runs custom HarborBoardScene, events & JSON saves', () async {
       final engine = EraEngine(rng: _SequenceRandom(<int>[15]));
       engine.registerModule(ChronicleGameModule());
       await engine.start(skipTitle: true);
 
       expect(engine.currentScene, isA<MainHubScene>());
-      expect(engine.state.master.name, equals('林砚'));
-      expect(engine.state.target?.name, equals('艾莉亚'));
+      expect(engine.master.name, equals('林砚'));
+      expect(engine.target?.name, equals('艾莉亚'));
 
-      // 1. 执行 JSON 定义的指令 [002] 整理委托档案
-      final moneyBefore = engine.state.money;
+      // 1. 通过主场景自动路由执行指令 [002] 整理委托档案
+      final moneyBefore = engine.money;
       engine.sendInput(2);
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(engine.state.money, equals(moneyBefore + 160));
-      expect(engine.state.turnCount, equals(1));
+      expect(engine.money, equals(moneyBefore + 160));
+      expect(engine.turnCount, equals(1));
 
-      // 2. 导出当前进度为 JSON 并验证导入恢复
+      // 2. 执行 [006] 进入自定义声明式场景 HarborBoardScene，点击自动编号 [1] 抄录情报再 [0] 返回
+      engine.sendInput(6);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.currentScene, isA<HarborBoardScene>());
+
+      engine.sendInput(1); // 自动分配给「抄录今日航运线索」
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.exp('探索经验'), equals(10));
+      expect(engine.isWaitingAnyKey, isTrue);
+
+      engine.sendInput('__continue__');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      engine.sendInput(0); // 返回主场景
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(engine.currentScene, isA<MainHubScene>());
+
+      // 3. 导出当前进度为 JSON 并验证导入恢复
       final exportedJson = engine.saveManager.exportStateToJsonString(
         state: engine.state,
-        locationName: engine.resolveLocationName(engine.state.currentLocationId),
+        locationName: engine.locationName,
       );
       final parsed = engine.saveManager.parseImportedJson(exportedJson, targetSlotId: 'slot_2');
       expect(parsed.ok, isTrue);
       expect(parsed.record, isNotNull);
 
-      // 修改当前资金后再读档，验证状态完美回滚
       engine.state.addMoney(9999);
       await engine.loadFromRecord(parsed.record!);
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(engine.state.money, equals(moneyBefore + 160));
+      expect(engine.money, equals(moneyBefore + 160));
 
-      // 3. 验证无效 JSON 导入会优雅报错
-      final badImport = engine.saveManager.parseImportedJson('{invalid json');
-      expect(badImport.ok, isFalse);
+      // 4. 验证无效 JSON 导入优雅报错
+      expect(engine.saveManager.parseImportedJson('{invalid').ok, isFalse);
 
-      // 4. 前往旧港市集触发首次条件事件（分支剧本）
-      final changeFuture = engine.onChangeLocation('old_market');
+      // 5. 移动至旧港市集触发 EraEvent + EraStory (Menu + JumpTo)
+      final moveFuture = engine.onChangeLocation('old_market');
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.isWaitingInput, isTrue);
-      // 选择分支 0：收下老板的冷萃咖啡
-      final coffeeBefore = engine.state.getItemCount('amber_coffee');
-      engine.sendInput(0);
-      await changeFuture;
-      expect(engine.state.getItemCount('amber_coffee'), equals(coffeeBefore + 1));
-      expect(engine.state.getFlag('market_friend'), isTrue);
 
-      // 5. 安全重启不会产生重复循环冲突
+      final coffeeBefore = engine.itemCount('amber_coffee');
+      engine.sendInput(0); // 选择 MenuOption 0
+      await moveFuture;
+      expect(engine.itemCount('amber_coffee'), equals(coffeeBefore + 1));
+      expect(engine.flag<bool>('market_friend'), isTrue);
+
+      // 6. 安全重启回到 TitleScene
       await engine.start(skipTitle: false);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(engine.currentScene, isA<TitleScene>());

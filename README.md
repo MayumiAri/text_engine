@@ -1,22 +1,53 @@
-# ERA 可扩展文字游戏引擎 (`text_engine`)
+# ERA 纯 Dart 声明式文字游戏引擎 (`text_engine`)
 
-基于 Flutter / Dart 构建的模块化、数据驱动的 ERA 风格文字游戏引擎。引擎内核完全使用纯 Dart 编写（零 Flutter Widget 依赖），上层配备现代暗色双栏交互控制台，并内置「星港纪事」混合扩展示范模组。
+基于 Flutter / Dart 3 构建的**全声明式、类函数式** ERA 风格文字游戏引擎。引擎彻底抛弃了繁琐的 JSON 内容配置与双轨解析层，整个核心统一为类似 Flutter Widget 树的不可变 `EraNode` + `build(EraContext ctx)` 模型，仅在存档快照处保留 JSON 序列化。
 
 ## 核心架构特性
 
-- **纯 Dart 解耦内核 (`lib/core/`)**：`EraEngine`、`GameState`、`TextBuffer`、`SceneManager`、`RuleEngine` 等全部不依赖 Flutter UI，可直接用于命令行测试与高覆盖率单元测试。
-- **栈式场景状态机 (`SceneManager`)**：内置标题画面、主枢纽、区域移动、商店、背包与装备、角色档案与目标切换 6 个可复用场景，通过会话世代令牌安全隔离重启与读档，彻底避免并发死循环。
-- **混合扩展机制（JSON 数据包 + Dart 插件）**：
-  - 使用 `GamePackLoader` 从 JSON 直接声明地点网络、角色数值、物品、商店、条件指令、条件事件与多分支剧情剧本。
-  - 继承 `GameModule` 与 `GameCommand` 编写高度自定义的 Dart 交互指令，并通过 `EngineEventBus` 挂载生命周期钩子（`onGameStart`、`onBeforeCommand`、`onAfterCommand`、`onTimeAdvanced`、`onDayChanged`、`onLocationChanged` 等）。
-- **属性检定与掷骰系统 (`CheckSystem`)**：支持 `NdM` 掷骰、能力值（`ABL`）、装备加成、特质修正、透明公式明细输出及可注入随机种子。
-- **物品、装备与商店系统 (`InventoryService` / `ShopService`)**：支持消耗品、可穿戴装备（动态能力加成）、赠礼、关键道具及多商店买卖交易。
-- **多槽位存档与 JSON 导入导出 (`SaveManager`)**：完整序列化 `GameState`（含角色、背包、标志、事件冷却），内置自动存档、5 个手动槽位以及严格校验的 JSON 文本导出与导入恢复。
-- **现代双栏控制台 UI (`lib/ui/`)**：富文本终端流、分类快捷指令栏、经典键盘编号命令行、响应式侧边角色状态/背包面板及存档管理弹窗。
+- **Flutter 风格 `EraNode` 声明式组件树**：
+  - 使用 `Sequence`、`Narrate`、`Say`、`Heading`、`Meter`、`Notice`、`Mutate`、`CheckNode`、`Menu`、`ActionButton` 与原生 Dart 集合 `if` / `for`、`switch` 表达式编写全部游戏内容。
+  - 继承 `StatelessEraNode`（对应 `StatelessWidget`）抽离可复用叙事/状态组件；使用 `NodeBuilder`（对应 `Builder`）在执行时惰性读取最新状态。
+- **全场景同构（`EraScene` 自动按钮路由）**：
+  - 包括标题页、主场景、区域移动、商店、背包、角色档案在内的所有内置场景与自定义场景（如「星港情报板」）全部只需实现 `EraNode build(EraContext ctx)`。
+  - 引擎自动为树中所有 `ActionButton` 分配稳定编号、绑定闭包回调并同步生成底部快捷栏，同时完美兼容键盘数字输入。
+- **纯 Dart 零 UI 依赖内核 (`lib/core/`)**：完整涵盖栈式场景状态机、掷骰属性检定（含装备与特质修正）、物品/装备/差异化赠礼与商店交易、生命周期事件总线与条件事件调度、多槽位存档及 JSON 文本导入导出。
+- **现代暗色双栏控制台 (`lib/ui/`)**：富文本终端流、分类快捷指令栏、命令行输入框、响应式侧边角色状态/目标切换/背包栏，以及多槽位存档导入导出弹窗。
+
+## 声明式开发一览
+
+```dart
+EraCommand(
+  id: 4,
+  name: '勘察星穹遗迹',
+  category: '探索',
+  locationIds: const ['observatory'],
+  available: (ctx) => ctx.base('体力') >= 150,
+  body: (_) => Sequence([
+    Mutate((tx) => tx..hp(-150)..sp(-120)),
+    CheckNode(
+      request: const CheckRequest(
+        label: '遗迹洞察',
+        abilityKey: '洞察',
+        difficulty: 15,
+        talentBonuses: {'敏锐': 2},
+      ),
+      builder: (ctx, res) => switch (res.outcome) {
+        CheckOutcome.criticalSuccess || CheckOutcome.success => Sequence([
+          Mutate((tx) => tx..exp('探索经验', 25)..money(120)),
+          if (!ctx.hasItem('astrolabe_shard'))
+            Mutate((tx) => tx.give('astrolabe_shard')),
+        ]),
+        _ => const Narrate('海雾遮蔽了穹顶刻痕。', color: EngineColor.muted),
+      },
+    ),
+    Mutate((tx) => tx.advanceTime(1)),
+  ]),
+);
+```
 
 ## 快速运行与测试
 
-在本地安装有 Flutter 3.x SDK 的环境中执行：
+在本地安装有 Flutter 3.x（Dart 3.5+）的环境中执行：
 
 ```bash
 flutter pub get
@@ -24,8 +55,3 @@ flutter analyze
 flutter test
 flutter run
 ```
-
-## 如何扩展自定义游戏模组
-
-1. **零代码 JSON 扩展**：参考 `lib/sample_game/chronicle_pack_json.dart` 编写新的游戏 JSON 数据包，在启动时调用 `engine.loadJsonPack(myPackJson)` 即可自动注册地点、角色、物品、商店、指令、条件事件与分支剧本。
-2. **代码插件扩展**：继承 `GameModule` 并在 `onRegister(EraEngine engine)` 中调用 `engine.registerCommand(...)` 与 `engine.eventBus.on(...)`，参考 `lib/sample_game/chronicle_module.dart`。

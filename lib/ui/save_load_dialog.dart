@@ -68,13 +68,10 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
       _setFeedback('请先开始游戏后再保存存档。', isError: true);
       return;
     }
-    final locName = widget.engine.resolveLocationName(
-      widget.engine.state.currentLocationId,
-    );
     await widget.engine.saveManager.saveToSlot(
       slotId: slotId,
       state: widget.engine.state,
-      locationName: locName,
+      locationName: widget.engine.locationName,
     );
     await _reloadSlots();
     _setFeedback('已保存至槽位 [$slotId]。');
@@ -103,9 +100,7 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
     }
     final exported = widget.engine.saveManager.exportStateToJsonString(
       state: widget.engine.state,
-      locationName: widget.engine.resolveLocationName(
-        widget.engine.state.currentLocationId,
-      ),
+      locationName: widget.engine.locationName,
     );
     _jsonController.text = exported;
     _setFeedback('已生成当前进度的 JSON 存档文本，可直接复制备份。');

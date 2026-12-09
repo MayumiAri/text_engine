@@ -56,7 +56,7 @@ class _GameShellState extends State<GameShell> {
         final isWide = constraints.maxWidth >= 900;
         final state = widget.engine.state;
         final meta = widget.engine.registry.meta;
-        final locationName = widget.engine.resolveLocationName(state.currentLocationId);
+        final locationName = widget.engine.locationName;
         final sceneTitle = widget.engine.currentScene?.title ?? '';
 
         return Scaffold(

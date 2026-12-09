@@ -17,30 +17,6 @@ class LocationDefinition {
     this.travelTimeCost = 0,
     this.tags = const <String>[],
   });
-
-  factory LocationDefinition.fromJson(Map<String, dynamic> json) {
-    return LocationDefinition(
-      id: json['id'] as String,
-      name: json['name'] as String,
-      description: (json['description'] as String?) ?? '',
-      connectedIds: ((json['connectedIds'] as List<dynamic>?) ?? const <dynamic>[])
-          .map((e) => e.toString())
-          .toList(),
-      travelTimeCost: (json['travelTimeCost'] as num?)?.toInt() ?? 0,
-      tags: ((json['tags'] as List<dynamic>?) ?? const <dynamic>[])
-          .map((e) => e.toString())
-          .toList(),
-    );
-  }
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-    'id': id,
-    'name': name,
-    'description': description,
-    'connectedIds': connectedIds,
-    'travelTimeCost': travelTimeCost,
-    'tags': tags,
-  };
 }
 
 /// 基础数值（带上限，如体力 BASE / MAXBASE）

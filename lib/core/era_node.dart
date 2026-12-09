@@ -1,0 +1,505 @@
+import 'dart:async';
+
+import 'check_system.dart';
+import 'game_state.dart';
+import 'text_span.dart';
+
+/// 声明式构建函数与条件谓词类型签名（原生 Dart 闭包 + switch 表达式）
+typedef EraNodeBuilder = EraNode Function(EraContext ctx);
+typedef EraCondition = bool Function(EraContext ctx);
+typedef EraActionHandler = FutureOr<EraNode?> Function(EraContext ctx);
+
+/// 底部快捷栏按钮展示模型（由 EraNodeRunner 自动从场景树中的 ActionButton 收集生成）
+class QuickActionItem {
+  final String label;
+  final dynamic inputValue;
+  final String category;
+  final String? subtitle;
+  final bool enabled;
+  final bool isPrimary;
+
+  const QuickActionItem({
+    required this.label,
+    required this.inputValue,
+    this.category = '系统',
+    this.subtitle,
+    this.enabled = true,
+    this.isPrimary = false,
+  });
+}
+
+/// 只读游戏上下文（对应 Flutter 的 BuildContext）。
+/// 为原生 Dart `if`、`for` 与 `switch` 表达式提供简洁、强类型的状态访问入口。
+abstract class EraContext {
+  GameState get state;
+  Character get master => state.master;
+  Character? get target => state.target;
+
+  int get day => state.day;
+  int get timeSlot => state.timeSlot;
+  String get timeSlotName => state.timeSlotName;
+  int get money => state.money;
+  int get turnCount => state.turnCount;
+  String get locationId => state.currentLocationId;
+
+  String get locationName;
+  String get locationDescription;
+
+  /// 解析物品与地点显示名
+  String itemName(String itemId);
+  String locationNameOf(String locationId);
+
+  /// 读取主角（或指定角色）基础数值当前值
+  int base(String key, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null || !c.hasBase(key)) return 0;
+    return c.getBase(key).current;
+  }
+
+  /// 读取当前目标角色基础数值（如好感度）
+  int targetBase(String key) => base(key, actor: 'target');
+
+  /// 读取角色基础能力等级（不含装备加成）
+  int abl(String key, {String? actor}) => _resolveActor(actor)?.getAbl(key) ?? 0;
+
+  /// 读取角色装备对某项能力的加成值
+  int equipmentBonus(String abilityKey, {String? actor});
+
+  /// 读取角色最终有效能力等级（基础 + 装备）
+  int effectiveAbl(String key, {String? actor}) =>
+      abl(key, actor: actor) + equipmentBonus(key, actor: actor);
+
+  int exp(String key, {String? actor}) => _resolveActor(actor)?.getExp(key) ?? 0;
+
+  bool hasTalent(String key, {String? actor}) =>
+      _resolveActor(actor)?.hasTalent(key) ?? false;
+
+  bool hasItem(String itemId, [int minCount = 1]) =>
+      state.hasItem(itemId, minCount);
+
+  int itemCount(String itemId) => state.getItemCount(itemId);
+
+  T? flag<T>(String key, [T? defaultValue]) {
+    final val = state.getFlag(key);
+    return val is T ? val : defaultValue;
+  }
+
+  T? cflag<T>(String key, {String? actor, T? defaultValue}) {
+    final val = _resolveActor(actor)?.getCFlag(key);
+    return val is T ? val : defaultValue;
+  }
+
+  bool at(String id) => state.currentLocationId == id;
+
+  bool targetIs(String characterId) => state.targetId == characterId;
+
+  bool eventTriggered(String eventId) => state.triggeredEvents.contains(eventId);
+
+  Character? _resolveActor(String? actor) {
+    if (actor == null || actor == 'master') return state.master;
+    if (actor == 'target') return state.target;
+    return state.characters[actor];
+  }
+}
+
+/// 作用域化状态事务器（配合 Mutate 节点使用，支持级联 `tx..hp(-100)..money(160)`）。
+/// 同步状态变更立刻生效并通知监听；时间推进与地点切换按队列有序触发完整生命周期钩子。
+class StateTx {
+  final GameState state;
+  final List<int> _pendingTimeAdvances = <int>[];
+  final List<String> _pendingLocationMoves = <String>[];
+  final List<String> _pendingItemNotices = <String>[];
+
+  StateTx(this.state);
+
+  List<int> get pendingTimeAdvances => List.unmodifiable(_pendingTimeAdvances);
+  List<String> get pendingLocationMoves => List.unmodifiable(_pendingLocationMoves);
+  List<String> get pendingItemNotices => List.unmodifiable(_pendingItemNotices);
+
+  Character? _resolveActor(String? actor) {
+    if (actor == null || actor == 'master') return state.master;
+    if (actor == 'target') return state.target;
+    return state.characters[actor];
+  }
+
+  void hp(int delta, {String? actor}) => base('体力', delta, actor: actor);
+
+  void sp(int delta, {String? actor}) => base('气力', delta, actor: actor);
+
+  void favor(int delta, {String actor = 'target'}) =>
+      base('好感度', delta, actor: actor);
+
+  void base(String key, int delta, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.getBase(key).modify(delta);
+    state.touch();
+  }
+
+  void abl(String key, int delta, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.addAbl(key, delta);
+    state.touch();
+  }
+
+  void exp(String key, int delta, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.addExp(key, delta);
+    state.touch();
+  }
+
+  void talent(String key, dynamic value, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.setTalent(key, value);
+    state.touch();
+  }
+
+  void flag(String key, dynamic value) => state.setFlag(key, value);
+
+  void cflag(String key, dynamic value, {String? actor}) {
+    final c = _resolveActor(actor);
+    if (c == null) return;
+    c.setCFlag(key, value);
+    state.touch();
+  }
+
+  void money(int delta) => state.addMoney(delta);
+
+  void give(String itemId, [int count = 1, bool silent = false]) {
+    if (count <= 0) return;
+    state.addItem(itemId, count);
+    if (!silent) {
+      _pendingItemNotices.add('$itemId:$count');
+    }
+  }
+
+  void take(String itemId, [int count = 1]) {
+    if (count <= 0) return;
+    state.removeItem(itemId, count);
+  }
+
+  void setTarget(String? characterId) => state.setTarget(characterId);
+
+  void advanceTime([int slots = 1]) {
+    if (slots > 0) _pendingTimeAdvances.add(slots);
+  }
+
+  void moveTo(String locationId) {
+    _pendingLocationMoves.add(locationId);
+  }
+
+  /// 任意自定义状态逻辑逃生舱
+  void run(void Function(GameState state) custom) {
+    custom(state);
+    state.touch();
+  }
+}
+
+/// 声明式节点树基类（对应 Flutter 的 Widget）。
+abstract class EraNode {
+  const EraNode();
+}
+
+/// 可复用声明式组件基类（对应 Flutter 的 StatelessWidget）。
+/// 创作者可继承此类并实现 `build(EraContext ctx)` 抽离任意叙事或界面积木。
+abstract class StatelessEraNode extends EraNode {
+  const StatelessEraNode();
+
+  EraNode build(EraContext ctx);
+}
+
+/// 声明式场景基类（对应 Flutter 页面级 Widget）。
+/// 只需实现 `build(EraContext ctx)`，树中的所有 ActionButton 会自动编号并同步至底部快捷栏。
+abstract class EraScene {
+  String get id;
+  String get title;
+
+  /// 每次渲染前是否自动清屏（子场景默认清屏，主场景保留上一回合操作日志）
+  bool get clearBeforeRender => true;
+
+  Future<void> onEnter(EraContext ctx) async {}
+  Future<void> onResume(EraContext ctx) async {}
+  Future<void> onExit(EraContext ctx) async {}
+
+  /// 纯声明式构建当前场景的节点树
+  EraNode build(EraContext ctx);
+}
+
+// =============================================================================
+// 基础展示节点（Leaf Output Nodes）
+// =============================================================================
+
+/// 空节点（对应 Flutter 的 SizedBox.shrink，便于在 if / switch 中返回无操作）
+class EmptyNode extends EraNode {
+  const EmptyNode();
+}
+
+/// 空行间距
+class SpacerLine extends EraNode {
+  const SpacerLine();
+}
+
+/// 清屏指令节点
+class ClearScreen extends EraNode {
+  const ClearScreen();
+}
+
+/// 叙述文本行
+class Narrate extends EraNode {
+  final String text;
+  final EngineColor? color;
+  final bool bold;
+  final bool italic;
+  final bool newLine;
+
+  const Narrate(
+    this.text, {
+    this.color,
+    this.bold = false,
+    this.italic = false,
+    this.newLine = true,
+  });
+}
+
+/// 角色对白行（格式化为 `「角色名」 对白内容`）
+class Say extends EraNode {
+  final String speaker;
+  final String text;
+  final EngineColor? color;
+  final EngineColor speakerColor;
+  final bool bold;
+
+  const Say(
+    this.speaker,
+    this.text, {
+    this.color,
+    this.speakerColor = EngineColor.accent,
+    this.bold = false,
+  });
+}
+
+/// 章节或场景大标题
+class Heading extends EraNode {
+  final String title;
+  final String? subtitle;
+  final EngineColor? color;
+
+  const Heading(this.title, {this.subtitle, this.color});
+}
+
+/// 分割线（可选居中标题）
+class RuleLine extends EraNode {
+  final String char;
+  final int count;
+  final EngineColor? color;
+  final String? title;
+
+  const RuleLine({
+    this.char = '─',
+    this.count = 48,
+    this.color,
+    this.title,
+  });
+}
+
+/// 结构化提示/事件通知块
+class Notice extends EraNode {
+  final String message;
+  final String? title;
+  final CalloutTone tone;
+
+  const Notice(
+    this.message, {
+    this.title,
+    this.tone = CalloutTone.info,
+  });
+}
+
+/// 数值进度条
+class Meter extends EraNode {
+  final String label;
+  final num current;
+  final num max;
+  final int length;
+  final EngineColor filledColor;
+  final bool showValues;
+
+  const Meter({
+    required this.label,
+    required this.current,
+    required this.max,
+    this.length = 16,
+    this.filledColor = EngineColor.emerald,
+    this.showValues = true,
+  });
+}
+
+/// 同一行内横向排布子节点（如按钮组或按钮+说明文字）
+class InlineRow extends EraNode {
+  final List<EraNode> children;
+
+  const InlineRow(this.children);
+}
+
+// =============================================================================
+// 组合、延迟求值与逻辑流节点（Composition & Control Flow Nodes）
+// =============================================================================
+
+/// 顺序组合节点列表（天然兼容 Dart 集合 if / for / ... 展开）
+class Sequence extends EraNode {
+  final List<EraNode> children;
+
+  const Sequence(this.children);
+}
+
+/// 惰性构建节点（对应 Flutter 的 Builder：执行到该节点时读取最新状态构建子树）
+class NodeBuilder extends EraNode {
+  final EraNodeBuilder builder;
+
+  const NodeBuilder(this.builder);
+}
+
+/// 状态变更节点
+class Mutate extends EraNode {
+  final void Function(StateTx tx) updater;
+
+  const Mutate(this.updater);
+}
+
+/// 属性检定分支节点：执行掷骰检定并将 CheckResult 传入原生 Dart switch 构建器
+class CheckNode extends EraNode {
+  final CheckRequest request;
+  final EraNode Function(EraContext ctx, CheckResult result) builder;
+  final bool printBreakdown;
+
+  const CheckNode({
+    required this.request,
+    required this.builder,
+    this.printBreakdown = true,
+  });
+}
+
+/// 交互式菜单选项
+class MenuOption {
+  final String label;
+  final EraNode next;
+  final bool when;
+  final EngineColor? color;
+
+  const MenuOption({
+    required this.label,
+    required this.next,
+    this.when = true,
+    this.color,
+  });
+}
+
+/// 交互式分支菜单节点（玩家选择后直接递归执行对应选项的 next 子树）
+class Menu extends EraNode {
+  final String? title;
+  final List<MenuOption> options;
+  final String prompt;
+
+  const Menu({
+    this.title,
+    required this.options,
+    this.prompt = '请选择编号',
+  });
+}
+
+/// 暂停等待点击或按回车继续
+class Pause extends EraNode {
+  final String prompt;
+
+  const Pause({this.prompt = '点击控制台或按回车继续...'});
+}
+
+/// 在 EraStory 节点图中跳转到目标具名节点
+class JumpTo extends EraNode {
+  final String nodeId;
+
+  const JumpTo(this.nodeId);
+}
+
+/// 调用已注册的具名剧情（EraStory）
+class RunStory extends EraNode {
+  final String storyId;
+
+  const RunStory(this.storyId);
+}
+
+// =============================================================================
+// 场景交互按钮与导航节点（Scene Action & Navigation Nodes）
+// =============================================================================
+
+/// 声明式场景动作按钮（引擎自动分配编号、注册闭包回调，并同步至底部快捷栏）
+class ActionButton extends EraNode {
+  final String label;
+  final EraActionHandler onPressed;
+  final int? commandId;
+  final String category;
+  final String? subtitle;
+  final EngineColor? color;
+  final bool bold;
+  final bool enabled;
+  final bool isPrimary;
+  final bool newLine;
+  final bool showInQuickBar;
+
+  const ActionButton({
+    required this.label,
+    required this.onPressed,
+    this.commandId,
+    this.category = '行动',
+    this.subtitle,
+    this.color,
+    this.bold = false,
+    this.enabled = true,
+    this.isPrimary = false,
+    this.newLine = true,
+    this.showInQuickBar = true,
+  });
+}
+
+/// 触发执行指定 ID 的已注册指令（完整走 before/afterCommand 与自动存档流程）
+class ExecuteCommandNode extends EraNode {
+  final int commandId;
+
+  const ExecuteCommandNode(this.commandId);
+}
+
+/// 场景栈导航节点
+class PushScene extends EraNode {
+  final EraScene scene;
+
+  const PushScene(this.scene);
+}
+
+class PopScene extends EraNode {
+  final bool clearScreen;
+
+  const PopScene({this.clearScreen = true});
+}
+
+class ReplaceScene extends EraNode {
+  final EraScene scene;
+
+  const ReplaceScene(this.scene);
+}
+
+class StartNewGameNode extends EraNode {
+  const StartNewGameNode();
+}
+
+class LoadSlotNode extends EraNode {
+  final String slotId;
+
+  const LoadSlotNode(this.slotId);
+}
+
+class OpenSaveDialogNode extends EraNode {
+  const OpenSaveDialogNode();
+}

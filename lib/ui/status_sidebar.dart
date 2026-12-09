@@ -53,7 +53,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
   Widget build(BuildContext context) {
     final state = widget.engine.state;
     final hasCharacters = state.characters.isNotEmpty;
-    final locationName = widget.engine.resolveLocationName(state.currentLocationId);
+    final locationName = widget.engine.locationName;
 
     return Container(
       width: 320,

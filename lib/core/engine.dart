@@ -2,35 +2,48 @@ import 'dart:async';
 import 'dart:math';
 
 import 'check_system.dart';
+import 'era_command.dart';
+import 'era_node.dart';
 import 'event_system.dart';
-import 'game_command.dart';
 import 'game_state.dart';
 import 'item_system.dart';
-import 'module.dart';
+import 'node_runner.dart';
 import 'observable.dart';
 import 'registry.dart';
-import 'rule_engine.dart';
 import 'save_system.dart';
 import 'scene.dart';
-import 'script_runner.dart';
 import 'text_buffer.dart';
 import 'text_span.dart';
 
-/// 输入等待模式（区分常规选项输入与「按任意键/点击继续」）
+/// 输入等待模式（区分常规选项输入与「点击/按回车继续」）
 enum InputWaitMode {
   none,
   choice,
   anyKey,
 }
 
-/// 内部会话中断异常（用于安全重启或读档时优雅终止旧主循环，杜绝双循环并发冲突）
+/// 内部会话中断异常：重启或读档时安全终止旧主循环，杜绝并发双循环
 class _SessionCancelledException implements Exception {
   const _SessionCancelledException();
 }
 
-/// ERA 可扩展文字游戏主引擎（纯 Dart 核心，无 Flutter UI 依赖）。
-/// 统一编排场景状态机、异步输入调度、规则引擎、事件总线、属性检定、商店背包与存档系统。
-class EraEngine with EngineObservable implements SceneHost {
+/// 声明式游戏模组基类（强类型注入 EraEngine，拥有完整 IDE 自动补全）
+abstract class EraModule {
+  String get id;
+  String get name;
+  String get version => '1.0.0';
+  String get description => '';
+
+  void onRegister(EraEngine engine);
+
+  void onInitNewGame(GameState state) {}
+}
+
+/// ERA 纯 Dart 声明式文字游戏主引擎。
+/// 同时作为 EraContext、NodeExecutionHost 与 BuiltInSceneServices，以单一 EraNodeRunner 驱动全部系统。
+class EraEngine extends EraContext
+    with EngineObservable
+    implements NodeExecutionHost, BuiltInSceneServices {
   @override
   final TextBuffer buffer;
   @override
@@ -42,8 +55,7 @@ class EraEngine with EngineObservable implements SceneHost {
   final EventDispatcher eventDispatcher;
   @override
   final CheckSystem checks;
-  final RuleEngine rules;
-  final ScriptRunner scriptRunner;
+  final EraNodeRunner runner;
   @override
   final SaveManager saveManager;
   @override
@@ -51,11 +63,12 @@ class EraEngine with EngineObservable implements SceneHost {
   @override
   late final ShopService shopService;
 
-  final List<GameModule> _modules = <GameModule>[];
+  final List<EraModule> _modules = <EraModule>[];
 
-  /// 外部 UI 可注册回调，当场景触发「打开存档管理器」时拉起弹窗
+  /// 外部 UI 注册的打开存档弹窗回调
   VoidCallback? onRequestOpenSaveDialog;
 
+  SceneRenderSnapshot _activeSnapshot = const SceneRenderSnapshot();
   Completer<dynamic>? _inputCompleter;
   InputWaitMode _waitMode = InputWaitMode.none;
   String _inputPrompt = '输入指令编号或点击上方按钮...';
@@ -67,7 +80,10 @@ class EraEngine with EngineObservable implements SceneHost {
   bool get isWaitingAnyKey => isWaitingInput && _waitMode == InputWaitMode.anyKey;
   String get inputPrompt => _inputPrompt;
   bool get isRunning => _isRunning;
-  GameScene? get currentScene => scenes.current;
+  EraScene? get currentScene => scenes.current;
+
+  @override
+  EraContext get context => this;
 
   EraEngine({
     TextBuffer? buffer,
@@ -80,50 +96,81 @@ class EraEngine with EngineObservable implements SceneHost {
        registry = registry ?? EngineRegistry(),
        scenes = SceneManager(),
        eventBus = EngineEventBus(),
-       rules = const RuleEngine(),
        checks = CheckSystem(rng: rng),
-       eventDispatcher = EventDispatcher(rules: const RuleEngine(), rng: rng),
-       scriptRunner = const ScriptRunner(RuleEngine()),
+       runner = const EraNodeRunner(),
+       eventDispatcher = EventDispatcher(rng: rng),
        saveManager = SaveManager(storage: saveStorage) {
     inventoryService = InventoryService(
       itemRegistryProvider: () => this.registry.items,
-      rules: rules,
     );
     shopService = ShopService(
       itemRegistryProvider: () => this.registry.items,
-      rules: rules,
     );
     checks.equipmentBonusProvider = inventoryService.getEquipmentBonus;
   }
 
-  /// 注册 Dart 代码插件模组（可在其中加载 JSON 数据包、注册自定义指令与事件钩子）
-  void registerModule(GameModule module) {
+  // ===========================================================================
+  // EraContext 便捷读取实现
+  // ===========================================================================
+
+  @override
+  String get locationName => locationNameOf(state.currentLocationId);
+
+  @override
+  String get locationDescription =>
+      registry.getLocation(state.currentLocationId)?.description ?? '';
+
+  @override
+  String itemName(String itemId) => registry.getItem(itemId)?.name ?? itemId;
+
+  @override
+  String locationNameOf(String locationId) =>
+      registry.getLocation(locationId)?.name ?? locationId;
+
+  @override
+  int equipmentBonus(String abilityKey, {String? actor}) {
+    final c = switch (actor) {
+      null || 'master' => state.master,
+      'target' => state.target,
+      _ => state.characters[actor],
+    };
+    if (c == null) return 0;
+    return inventoryService.getEquipmentBonus(c, abilityKey);
+  }
+
+  // ===========================================================================
+  // 模组与内容注册
+  // ===========================================================================
+
+  void registerModule(EraModule module) {
     _modules.add(module);
     module.onRegister(this);
     registry.recordModuleSummary('${module.name} v${module.version}');
     notifyListeners();
   }
 
-  /// 直接从 JSON 字符串加载数据驱动游戏包
-  void loadJsonPack(String jsonString) {
-    GamePackLoader.loadFromJsonString(jsonString, this);
+  void registerCommand(EraCommand command) {
+    registry.registerCommand(command);
     notifyListeners();
   }
 
-  /// 便捷注册单个指令
-  void registerCommand(GameCommand cmd) {
-    registry.registerCommand(cmd);
+  void registerStory(EraStory story) {
+    registry.registerStory(story);
     notifyListeners();
   }
 
-  /// 获取当前场景的底部快捷指令列表（供现代控制台 UI 展示）
-  List<QuickActionItem> getCurrentQuickActions() {
-    final scene = scenes.current;
-    if (scene == null) return const <QuickActionItem>[];
-    return scene.getQuickActions(this);
+  void registerEvent(EraEvent event) {
+    registry.registerEvent(event);
+    notifyListeners();
   }
 
-  /// 启动引擎并进入标题场景（若已在运行则安全重置旧会话，不会叠加死循环）
+  /// 获取当前场景的底部快捷栏按钮（直接由最近一次 EraScene 渲染自动收集）
+  List<QuickActionItem> getCurrentQuickActions() => _activeSnapshot.quickActions;
+
+  // ===========================================================================
+  // 会话生命周期（安全隔离重启与读档）
+  // ===========================================================================
+
   Future<void> start({bool skipTitle = false}) async {
     _cancelPendingInput();
     final gen = ++_sessionGeneration;
@@ -139,7 +186,6 @@ class EraEngine with EngineObservable implements SceneHost {
     _runLoop(gen);
   }
 
-  /// 开始一局全新游戏并进入主场景
   @override
   Future<void> startNewGame() async {
     _cancelPendingInput();
@@ -154,14 +200,10 @@ class EraEngine with EngineObservable implements SceneHost {
     );
     await scenes.resetTo(MainHubScene(), this);
     await _emitLifecycle(EngineLifecycleEvent.onGameStart);
-    await saveManager.autoSave(
-      state: state,
-      locationName: resolveLocationName(state.currentLocationId),
-    );
+    await saveManager.autoSave(state: state, locationName: locationName);
     _runLoop(gen);
   }
 
-  /// 从指定槽位读档并安全切换到主场景
   @override
   Future<bool> loadFromSlot(String slotId) async {
     final record = await saveManager.loadSlot(slotId);
@@ -170,7 +212,6 @@ class EraEngine with EngineObservable implements SceneHost {
     return true;
   }
 
-  /// 从已解析的存档记录恢复完整运行态
   Future<void> loadFromRecord(SaveRecord record) async {
     _cancelPendingInput();
     final gen = ++_sessionGeneration;
@@ -188,10 +229,7 @@ class EraEngine with EngineObservable implements SceneHost {
 
   Future<void> _initializeNewGameState() async {
     state.clearAll();
-    if (registry.initialStateSeed != null) {
-      state.loadFromJson(registry.initialStateSeed!);
-    }
-    // 将注册中心中尚未注入的角色模板复制为新局实例
+    registry.initialState.applyTo(state);
     registry.characterTemplates.forEach((id, template) {
       state.characters.putIfAbsent(id, () => template.clone());
     });
@@ -213,16 +251,31 @@ class EraEngine with EngineObservable implements SceneHost {
     try {
       while (_sessionGeneration == generation && !scenes.isEmpty) {
         final activeScene = scenes.current!;
-        activeScene.render(this);
+        _activeSnapshot = runner.renderScene(activeScene, this);
         notifyListeners();
 
         final input = await waitInput(prompt: '输入指令编号或点击按钮...');
         if (_sessionGeneration != generation) break;
 
-        await activeScene.handleInput(this, input);
+        final matched = _activeSnapshot.matchInput(input);
+        if (matched == null) {
+          buffer.printL('未识别的输入「$input」，请输入有效编号或点击按钮。', EngineColor.muted);
+          continue;
+        }
+        if (!matched.button.enabled) {
+          buffer.printL('当前条件下无法执行「${matched.button.label}」。', EngineColor.crimson);
+          continue;
+        }
+
+        final resultNode = await matched.button.onPressed(this);
+        if (_sessionGeneration != generation) break;
+
+        if (resultNode != null && resultNode is! EmptyNode) {
+          await runner.runNode(resultNode, this);
+        }
       }
     } on _SessionCancelledException {
-      // 会话被重启或读档安全终止，无需报错
+      // 会话被安全终止（重启或读档），静默退出旧循环
     } finally {
       if (_sessionGeneration == generation) {
         _isRunning = false;
@@ -239,9 +292,27 @@ class EraEngine with EngineObservable implements SceneHost {
     _waitMode = InputWaitMode.none;
   }
 
-  /// 执行一条指令（完整走 beforeCommand -> execute -> afterCommand -> 自动存档流程）
+  // ===========================================================================
+  // 指令、节点与 UI 交互入口
+  // ===========================================================================
+
+  Future<void> runNode(EraNode node) => runner.runNode(node, this);
+
   @override
-  Future<void> executeCommand(GameCommand command) async {
+  Future<void> executeCommandById(int commandId) async {
+    final command = registry.getCommand(commandId);
+    if (command == null) {
+      buffer.printL('未找到编号为 $commandId 的指令。', EngineColor.crimson);
+      return;
+    }
+    if (!command.isAvailable(this)) {
+      buffer.printL('当前条件下无法执行「${command.name}」。', EngineColor.crimson);
+      return;
+    }
+    await executeCommand(command);
+  }
+
+  Future<void> executeCommand(EraCommand command) async {
     buffer.clear();
     buffer.printHeader(
       '执行行动 · ${command.name}',
@@ -254,17 +325,7 @@ class EraEngine with EngineObservable implements SceneHost {
       metadata: <String, dynamic>{'commandId': command.id, 'commandName': command.name},
     );
 
-    final ctx = CommandContext(
-      state: state,
-      buffer: buffer,
-      checks: checks,
-      rules: rules,
-      inventory: inventoryService,
-      shops: shopService,
-      host: this,
-    );
-
-    await command.execute(ctx);
+    await runner.runNode(command.body(this), this);
     state.incrementTurn();
 
     await _emitLifecycle(
@@ -272,22 +333,14 @@ class EraEngine with EngineObservable implements SceneHost {
       metadata: <String, dynamic>{'commandId': command.id, 'commandName': command.name},
     );
 
-    await saveManager.autoSave(
-      state: state,
-      locationName: resolveLocationName(state.currentLocationId),
-    );
-
+    await saveManager.autoSave(state: state, locationName: locationName);
     buffer.lineBreak();
     notifyListeners();
   }
 
-  /// UI 侧边栏快捷使用背包物品（无需离开主场景）
-  Future<ActionFeedback> useItemFromUi(String itemId) async {
-    final feedback = await inventoryService.useItem(itemId, this);
-    buffer.printCallout(
-      feedback.message,
-      tone: feedback.ok ? CalloutTone.success : CalloutTone.warning,
-    );
+  @override
+  Future<ActionFeedback> useItemFromScene(String itemId) async {
+    final feedback = await inventoryService.useItem(itemId, this, runNode);
     if (feedback.ok) {
       await _emitLifecycle(
         EngineLifecycleEvent.onItemUsed,
@@ -298,7 +351,18 @@ class EraEngine with EngineObservable implements SceneHost {
     return feedback;
   }
 
-  /// UI 侧边栏快捷切换当前互动目标角色
+  /// 供侧边栏直接点击使用随身背包物品
+  Future<ActionFeedback> useItemFromUi(String itemId) async {
+    final feedback = await useItemFromScene(itemId);
+    buffer.printCallout(
+      feedback.message,
+      tone: feedback.ok ? CalloutTone.success : CalloutTone.warning,
+    );
+    notifyListeners();
+    return feedback;
+  }
+
+  /// 供侧边栏快捷切换当前互动目标
   void switchTarget(String characterId) {
     if (!state.characters.containsKey(characterId) || characterId == state.masterId) {
       return;
@@ -309,7 +373,6 @@ class EraEngine with EngineObservable implements SceneHost {
     notifyListeners();
   }
 
-  /// 外部 UI 发送玩家输入（按钮点击 / 命令行回车 / 任意键继续）
   void sendInput(dynamic value) {
     if (_inputCompleter != null && !_inputCompleter!.isCompleted) {
       final completer = _inputCompleter!;
@@ -342,19 +405,23 @@ class EraEngine with EngineObservable implements SceneHost {
   }
 
   @override
-  Future<void> pushScene(GameScene scene) async {
+  EraStory? getStory(String storyId) => registry.getStory(storyId);
+
+  @override
+  Future<void> pushScene(EraScene scene) async {
     await scenes.push(scene, this);
     notifyListeners();
   }
 
   @override
-  Future<void> popScene() async {
+  Future<void> popScene({bool clearScreen = true}) async {
+    if (clearScreen) buffer.clear();
     await scenes.pop(this);
     notifyListeners();
   }
 
   @override
-  Future<void> replaceScene(GameScene scene) async {
+  Future<void> replaceScene(EraScene scene) async {
     await scenes.replace(scene, this);
     notifyListeners();
   }
@@ -366,16 +433,6 @@ class EraEngine with EngineObservable implements SceneHost {
     } else {
       buffer.printL('提示：请点击右上角「存档管理」按钮进行存档、读档或 JSON 导入导出。', EngineColor.amber);
     }
-  }
-
-  @override
-  String resolveLocationName(String locationId) {
-    return registry.getLocation(locationId)?.name ?? locationId;
-  }
-
-  @override
-  String resolveItemName(String itemId) {
-    return registry.getItem(itemId)?.name ?? itemId;
   }
 
   @override
@@ -404,28 +461,21 @@ class EraEngine with EngineObservable implements SceneHost {
     );
   }
 
-  @override
-  Future<void> runScriptById(String scriptId) async {
-    final script = registry.getScript(scriptId);
-    if (script == null) {
-      buffer.printL('未找到指定剧情剧本：$scriptId', EngineColor.crimson);
-      return;
-    }
-    await scriptRunner.run(script, this);
-  }
-
   Future<void> _emitLifecycle(
     EngineLifecycleEvent type, {
     Map<String, dynamic> metadata = const <String, dynamic>{},
   }) async {
     await eventBus.emit(
-      LifecycleEventPayload(type: type, host: this, metadata: metadata),
+      type: type,
+      ctx: this,
+      runNode: runNode,
+      metadata: metadata,
     );
     await eventDispatcher.dispatch(
       trigger: type,
       registeredEvents: registry.events,
-      host: this,
-      metadata: metadata,
+      ctx: this,
+      runNode: runNode,
     );
   }
 
