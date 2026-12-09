@@ -1,59 +1,53 @@
 import 'package:flutter/material.dart';
 
 import 'core/era_core.dart';
-import 'sample_game/chronicle_module.dart';
-import 'ui/game_shell.dart';
+import 'games/games.dart';
+import 'storage/prefs_save_storage.dart';
+import 'ui/game_library_page.dart';
+import 'ui/game_session_page.dart';
 import 'ui/theme.dart';
 
 void main() {
+  // 默认以「游戏合集主页」启动；
+  // 若希望打包为单款独立游戏分发，只需传入 initialGame，例如：
+  // runApp(const EraGameApp(initialGame: starportChronicleGame));
   runApp(const EraGameApp());
 }
 
 class EraGameApp extends StatelessWidget {
-  const EraGameApp({super.key});
+  final List<GameEntry>? games;
+  final GameEntry? initialGame;
+  final SaveStorage Function(String gameId)? storageBuilder;
+  final LauncherPreferences? launcherPrefs;
+
+  const EraGameApp({
+    super.key,
+    this.games,
+    this.initialGame,
+    this.storageBuilder,
+    this.launcherPrefs,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final targetGame = initialGame;
+    final catalog = games ?? installedGames;
+
     return MaterialApp(
-      title: '星港纪事 · ERA 文字游戏引擎',
+      title: targetGame != null ? targetGame.title : 'ERA 游戏库 · 声明式文字游戏引擎',
       debugShowCheckedModeBanner: false,
       theme: buildConsoleTheme(),
-      home: const MainGameScreen(),
+      home: targetGame != null
+          ? GameSessionPage(
+              entry: targetGame,
+              storageBuilder: storageBuilder,
+              launcherPrefs: launcherPrefs,
+            )
+          : GameLibraryPage(
+              games: catalog,
+              storageBuilder: storageBuilder,
+              launcherPrefs: launcherPrefs,
+            ),
     );
-  }
-}
-
-class MainGameScreen extends StatefulWidget {
-  const MainGameScreen({super.key});
-
-  @override
-  State<MainGameScreen> createState() => _MainGameScreenState();
-}
-
-class _MainGameScreenState extends State<MainGameScreen> {
-  late final EraEngine _engine;
-
-  @override
-  void initState() {
-    super.initState();
-    _engine = EraEngine();
-
-    // 注册混合扩展示范模组（JSON 数据包 + Dart 插件指令 + 生命周期钩子）
-    _engine.registerModule(ChronicleGameModule());
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engine.start();
-    });
-  }
-
-  @override
-  void dispose() {
-    _engine.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GameShell(engine: _engine);
   }
 }

@@ -67,7 +67,8 @@ class EngineRegistry {
   GameMeta meta = const GameMeta();
   InitialStateConfig initialState = const InitialStateConfig();
 
-  final Map<String, LocationDefinition> _locations = <String, LocationDefinition>{};
+  final Map<String, LocationDefinition> _locations =
+      <String, LocationDefinition>{};
   final Map<String, Character> _characterTemplates = <String, Character>{};
   final Map<int, EraCommand> _commands = <int, EraCommand>{};
   final Map<String, ItemDefinition> _items = <String, ItemDefinition>{};
@@ -77,12 +78,14 @@ class EngineRegistry {
   final List<String> _loadedModuleSummaries = <String>[];
 
   Map<String, LocationDefinition> get locations => Map.unmodifiable(_locations);
-  Map<String, Character> get characterTemplates => Map.unmodifiable(_characterTemplates);
+  Map<String, Character> get characterTemplates =>
+      Map.unmodifiable(_characterTemplates);
   Map<String, ItemDefinition> get items => Map.unmodifiable(_items);
   Map<String, ShopDefinition> get shops => Map.unmodifiable(_shops);
   List<EraEvent> get events => List.unmodifiable(_events.values);
   Map<String, EraStory> get scripts => Map.unmodifiable(_stories);
-  List<String> get loadedModuleSummaries => List.unmodifiable(_loadedModuleSummaries);
+  List<String> get loadedModuleSummaries =>
+      List.unmodifiable(_loadedModuleSummaries);
 
   /// 按 priority 降序、id 升序返回全部已注册指令
   List<EraCommand> get commands {
@@ -94,7 +97,8 @@ class EngineRegistry {
     return list;
   }
 
-  void registerLocation(LocationDefinition location) => _locations[location.id] = location;
+  void registerLocation(LocationDefinition location) =>
+      _locations[location.id] = location;
   LocationDefinition? getLocation(String id) => _locations[id];
 
   void registerCharacter(Character character) =>
@@ -104,7 +108,7 @@ class EngineRegistry {
   EraCommand? getCommand(int id) => _commands[id];
 
   void registerItem(ItemDefinition item) => _items[item.id] = item;
-  ItemDefinition? getItem(String id) => _items[item.id];
+  ItemDefinition? getItem(String id) => _items[id];
 
   void registerShop(ShopDefinition shop) => _shops[shop.id] = shop;
   ShopDefinition? getShop(String id) => _shops[id];

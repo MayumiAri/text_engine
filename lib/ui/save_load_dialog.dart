@@ -107,7 +107,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
   }
 
   Future<void> _exportSlotToText(String slotId) async {
-    final exported = await widget.engine.saveManager.exportSlotToJsonString(slotId);
+    final exported =
+        await widget.engine.saveManager.exportSlotToJsonString(slotId);
     if (!mounted) return;
     if (exported == null) {
       _setFeedback('该槽位为空，无法导出。', isError: true);
@@ -198,7 +199,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
                 const SizedBox(height: 12),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
                     color: ConsolePalette.canvas,
                     borderRadius: BorderRadius.circular(6),
@@ -271,7 +273,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
 
     return ListView.separated(
       itemCount: slotIds.length,
-      separatorBuilder: (_, _) => const Divider(height: 1, color: ConsolePalette.border),
+      separatorBuilder: (_, __) =>
+          const Divider(height: 1, color: ConsolePalette.border),
       itemBuilder: (context, index) {
         final slotId = slotIds[index];
         final isAuto = slotId == SaveManager.autoSaveSlotId;
@@ -287,7 +290,9 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      record != null ? '$label · ${record.meta.title}' : '$label · 空槽位',
+                      record != null
+                          ? '$label · ${record.meta.title}'
+                          : '$label · 空槽位',
                       style: TextStyle(
                         color: record != null
                             ? ConsolePalette.textPrimary
@@ -317,7 +322,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
                   if (!isAuto)
                     OutlinedButton(
                       style: _compactButtonStyle(accent: true),
-                      onPressed: canSaveCurrent ? () => _handleSave(slotId) : null,
+                      onPressed:
+                          canSaveCurrent ? () => _handleSave(slotId) : null,
                       child: const Text('保存'),
                     ),
                   if (record != null) ...[
@@ -389,7 +395,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
               filled: true,
               fillColor: ConsolePalette.canvas,
               hintText: '在此粘贴导出的 JSON 存档文本，然后点击下方「校验并载入」...',
-              hintStyle: const TextStyle(color: ConsolePalette.textMuted, fontSize: 12.5),
+              hintStyle: const TextStyle(
+                  color: ConsolePalette.textMuted, fontSize: 12.5),
               contentPadding: const EdgeInsets.all(12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
@@ -413,7 +420,8 @@ class _SaveLoadDialogState extends State<SaveLoadDialog> {
             DropdownButton<String>(
               value: _importTargetSlot,
               dropdownColor: ConsolePalette.panelElevated,
-              style: const TextStyle(color: ConsolePalette.textPrimary, fontSize: 12.5),
+              style: const TextStyle(
+                  color: ConsolePalette.textPrimary, fontSize: 12.5),
               underline: Container(height: 1, color: ConsolePalette.border),
               items: SaveManager.defaultManualSlots
                   .map(

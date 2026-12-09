@@ -1,4 +1,17 @@
-import '../core/era_core.dart';
+import '../../core/era_core.dart';
+
+/// 「星港纪事」独立游戏模块入口定义（在 `lib/games/games.dart` 中注册即可自动接入游戏库主页）
+const GameEntry starportChronicleGame = GameEntry(
+  id: 'starport_chronicle',
+  title: '星港纪事',
+  subtitle: '都市奇幻港口调查与羁绊养成',
+  description: '在海风与钟楼交织的星港自由探索、承接调查委托、收集装备与古星图残片，并与艾莉亚、凯尔等同伴逐步建立深厚羁绊。',
+  version: '3.0.0',
+  author: 'ERA Showcase',
+  accentColor: EngineColor.accent,
+  highlights: <String>['4 个地点', '2 位同伴', '商店与装备', '分支剧情图', '自定义情报板'],
+  createModule: ChronicleGameModule.new,
+);
 
 // =============================================================================
 // 1. 可复用声明式组件（类似 Flutter StatelessWidget）
@@ -120,7 +133,7 @@ class HarborBoardScene extends EraScene {
 }
 
 // =============================================================================
-// 3. 「星港纪事」纯 Dart 声明式模组（零 JSON 配置，100% 原生 Dart 3 + switch）
+// 3. 「星港纪事」纯 Dart 声明式模组（100% 原生 Dart 3 + switch，支持无损热重载）
 // =============================================================================
 
 class ChronicleGameModule extends EraModule {
@@ -143,9 +156,9 @@ class ChronicleGameModule extends EraModule {
     reg.meta = const GameMeta(
       id: 'starport_chronicle',
       title: '星港纪事',
-      subtitle: 'Flutter 风格纯 Dart 声明式 ERA 示范模组',
+      subtitle: '都市奇幻港口调查与羁绊养成',
       version: '3.0.0',
-      author: 'ERA Engine Showcase',
+      author: 'ERA Showcase',
     );
 
     reg.initialState = const InitialStateConfig(
