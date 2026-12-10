@@ -148,6 +148,7 @@ class EraEngine extends EraContext
   bool get isWaitingInput =>
       _inputCompleter != null && !_inputCompleter!.isCompleted;
   bool get isWaitingAnyKey => isWaitingInput && _waitMode == InputWaitMode.anyKey;
+  bool get isWaitingSceneInput => isWaitingInput && _isWaitingSceneInput;
   String get inputPrompt => _inputPrompt;
   bool get isRunning => _isRunning;
   EraScene? get currentScene => scenes.current;
@@ -766,12 +767,14 @@ class EraEngine extends EraContext
         _activeSnapshot = runner.renderScene(activeScene, this);
         notifyListeners();
 
-        _isWaitingSceneInput = true;
         final dynamic input;
         try {
-          input = await waitInput(prompt: '输入指令编号或点击按钮...');
+          input = await _waitForInput(
+            prompt: '输入指令编号或点击按钮...',
+            sceneInput: true,
+          );
         } finally {
-          _isWaitingSceneInput = false;
+          if (_sessionGeneration == generation) _isWaitingSceneInput = false;
         }
         if (_sessionGeneration != generation) break;
 
@@ -952,13 +955,17 @@ class EraEngine extends EraContext
   }
 
   @override
-  Future<dynamic> waitInput({String? prompt}) {
+  Future<dynamic> waitInput({String? prompt}) => _waitForInput(prompt: prompt);
+
+  Future<dynamic> _waitForInput({String? prompt, bool sceneInput = false}) {
     _cancelPendingInput();
-    _inputCompleter = Completer<dynamic>();
+    final completer = Completer<dynamic>();
+    _inputCompleter = completer;
     _waitMode = InputWaitMode.choice;
+    _isWaitingSceneInput = sceneInput;
     _inputPrompt = prompt ?? '输入指令编号或点击上方按钮...';
     notifyListeners();
-    return _inputCompleter!.future;
+    return completer.future;
   }
 
   @override

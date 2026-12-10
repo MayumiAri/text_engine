@@ -10,6 +10,7 @@ import '../core/engine.dart';
 import 'console_view.dart';
 import 'dev_debug_toolbar.dart';
 import 'dialogue_log_dialog.dart';
+import 'fluent_motion.dart';
 import 'save_load_dialog.dart';
 import 'status_sidebar.dart';
 import 'theme.dart';
@@ -47,6 +48,7 @@ class _GameShellState extends State<GameShell> {
 
   /// null 表示按屏幕宽度自适应：桌面默认展开，移动端默认收起（可在菜单中手动切换）。
   bool? _devToolbarOverride;
+  bool _showDesktopSidebar = true;
 
   @override
   void initState() {
@@ -137,6 +139,7 @@ class _GameShellState extends State<GameShell> {
         final isWide = constraints.maxWidth >= 900;
         final showDevBar = _isDevToolbarVisible(isCompact);
         final drawerWidth = math.min(320.0, constraints.maxWidth * 0.86);
+        final sidebarWidth = (constraints.maxWidth * 0.22).clamp(288.0, 384.0);
 
         final state = widget.engine.state;
         final meta = widget.engine.registry.meta;
@@ -151,6 +154,7 @@ class _GameShellState extends State<GameShell> {
 
         return Scaffold(
           key: _scaffoldKey,
+          backgroundColor: Colors.transparent,
           endDrawerEnableOpenDragGesture: !isWide,
           drawerEdgeDragWidth: isCompact ? 64 : 48,
           endDrawer: isWide
@@ -166,10 +170,9 @@ class _GameShellState extends State<GameShell> {
                   ),
                 ),
           appBar: PreferredSize(
-            preferredSize: Size.fromHeight(isCompact ? 56 : 54),
+            preferredSize: Size.fromHeight(isCompact ? 58 : 64),
             child: Container(
               decoration: const BoxDecoration(
-                color: ConsolePalette.panel,
                 border: Border(
                   bottom: BorderSide(color: ConsolePalette.border),
                 ),
@@ -204,26 +207,45 @@ class _GameShellState extends State<GameShell> {
           body: Column(
             children: [
               if (showDevBar)
-                DevDebugToolbar(
-                  engine: widget.engine,
-                  onManualHotReload: _handleManualHotReload,
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      isWide ? 16 : 0, 8, isWide ? 16 : 0, 0),
+                  child: _workspacePane(
+                    framed: isWide,
+                    child: DevDebugToolbar(
+                      engine: widget.engine,
+                      onManualHotReload: _handleManualHotReload,
+                    ),
+                  ),
                 ),
               Expanded(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: ConsoleView(
-                        engine: widget.engine,
-                        isCompact: isCompact,
-                        onOpenStatusDrawer: !isWide ? _openStatusDrawer : null,
-                        onOpenSaveDialog:
-                            (isCompact && ui.enableSave) ? _openSaveDialog : null,
-                        onOpenLogDialog:
-                            (isCompact && ui.enableLog) ? _openLogDialog : null,
+                child: Padding(
+                  padding: isWide
+                      ? const EdgeInsets.fromLTRB(16, 12, 16, 16)
+                      : EdgeInsets.zero,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _workspacePane(
+                          framed: isWide,
+                          child: ConsoleView(
+                            engine: widget.engine,
+                            isCompact: isCompact,
+                            onOpenStatusDrawer:
+                                !isWide ? _openStatusDrawer : null,
+                            onOpenSaveDialog: isCompact && ui.enableSave
+                                ? _openSaveDialog
+                                : null,
+                            onOpenLogDialog: isCompact && ui.enableLog
+                                ? _openLogDialog
+                                : null,
+                          ),
+                        ),
                       ),
-                    ),
-                    if (isWide) StatusSidebar(engine: widget.engine),
-                  ],
+                      if (isWide) _buildDesktopSidebar(sidebarWidth),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -248,7 +270,64 @@ class _GameShellState extends State<GameShell> {
       },
       child: Focus(
         autofocus: true,
-        child: content,
+        child: DecoratedBox(
+          decoration:
+              const BoxDecoration(gradient: ConsolePalette.workspaceBackdrop),
+          child: content,
+        ),
+      ),
+    );
+  }
+
+  Widget _workspacePane({required bool framed, required Widget child}) {
+    return Material(
+      color: ConsolePalette.panel,
+      elevation: framed ? 2 : 0,
+      shadowColor: const Color(0x55000000),
+      clipBehavior: framed ? Clip.antiAlias : Clip.none,
+      shape: framed
+          ? const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+              side: BorderSide(color: ConsolePalette.border),
+            )
+          : null,
+      child: child,
+    );
+  }
+
+  Widget _buildDesktopSidebar(double sidebarWidth) {
+    final paneWidth = sidebarWidth + 12;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: _showDesktopSidebar ? 1.0 : 0.0),
+      duration: FluentMotion.durationOf(context, FluentMotion.panel),
+      curve: FluentMotion.enterCurve,
+      child: ExcludeSemantics(
+        excluding: !_showDesktopSidebar,
+        child: ExcludeFocus(
+          excluding: !_showDesktopSidebar,
+          child: IgnorePointer(
+            ignoring: !_showDesktopSidebar,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: _workspacePane(
+                framed: true,
+                child:
+                    StatusSidebar(engine: widget.engine, width: sidebarWidth),
+              ),
+            ),
+          ),
+        ),
+      ),
+      builder: (context, progress, child) => SizedBox(
+        width: paneWidth * progress,
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.centerRight,
+            minWidth: paneWidth,
+            maxWidth: paneWidth,
+            child: child,
+          ),
+        ),
       ),
     );
   }
@@ -340,7 +419,6 @@ class _GameShellState extends State<GameShell> {
     );
   }
 
-  /// 桌面 / 平板三段式顶栏
   Widget _buildDesktopAppBar({
     required String title,
     required String summary,
@@ -350,121 +428,115 @@ class _GameShellState extends State<GameShell> {
     required bool enableLog,
     required bool enableSave,
   }) {
-    return Row(
-      children: [
-        // Zone 1: 游戏标题（限制最大宽度防止超长标题挤压）
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 200),
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: ConsolePalette.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ),
-
-        const SizedBox(width: 20),
-
-        // Zone 2: 简洁实时状态摘要（纯文本 · 分隔）
-        Expanded(
-          child: Text(
-            summary,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: ConsolePalette.textMuted,
-              fontSize: 13,
-              fontFeatures: hasSession
-                  ? const [FontFeature.tabularFigures()]
-                  : null,
-            ),
-          ),
-        ),
-
-        const SizedBox(width: 14),
-
-        // Zone 3: 核心操作按钮
-        Row(
+    Widget label(String text, IconData icon) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.onExitToLibrary != null) ...[
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: ConsolePalette.textBody,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                onPressed: widget.onExitToLibrary,
-                child: const Text('游戏库', style: TextStyle(fontSize: 13)),
-              ),
-              const SizedBox(width: 2),
-            ],
-            TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: ConsolePalette.textBody,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              onPressed: () => widget.engine.start(skipTitle: false),
-              child: const Text('标题', style: TextStyle(fontSize: 13)),
-            ),
-            if (enableLog) ...[
-              const SizedBox(width: 2),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: ConsolePalette.textBody,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                onPressed: _openLogDialog,
-                child: const Text('回看', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-            if (kDebugMode) ...[
-              const SizedBox(width: 2),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: showDevBar
-                      ? ConsolePalette.accent
-                      : ConsolePalette.textMuted,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                onPressed: () => _toggleDevToolbar(false),
-                child: const Text('调试', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-            if (enableSave) ...[
-              const SizedBox(width: 4),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: ConsolePalette.accent,
-                  side: const BorderSide(color: ConsolePalette.border),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  minimumSize: const Size(0, 34),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-                onPressed: _openSaveDialog,
-                child: const Text('存档管理', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-            if (!isWide) ...[
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: '打开状态与背包栏',
-                icon: const Icon(Icons.menu_open, size: 20),
-                color: ConsolePalette.textPrimary,
-                onPressed: _openStatusDrawer,
-              ),
-            ],
+            if (isWide) ...[Icon(icon, size: 17), const SizedBox(width: 7)],
+            Text(text),
           ],
+        );
+
+    return Row(
+      children: [
+        if (isWide) ...[
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              color: ConsolePalette.accentSurface,
+              borderRadius: BorderRadius.all(Radius.circular(9)),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(9),
+              child: Icon(
+                Icons.auto_stories_outlined,
+                size: 20,
+                color: ConsolePalette.accent,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: ConsolePalette.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                summary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: ConsolePalette.textMuted,
+                  fontSize: 12,
+                  fontFeatures:
+                      hasSession ? const [FontFeature.tabularFigures()] : null,
+                ),
+              ),
+            ],
+          ),
         ),
+        const SizedBox(width: 12),
+        if (widget.onExitToLibrary != null)
+          TextButton(
+            onPressed: widget.onExitToLibrary,
+            child: label('游戏库', Icons.grid_view_outlined),
+          ),
+        TextButton(
+          onPressed: () => widget.engine.start(skipTitle: false),
+          child: label('标题', Icons.home_outlined),
+        ),
+        if (enableLog)
+          TextButton(
+            onPressed: _openLogDialog,
+            child: label('回看', Icons.history),
+          ),
+        if (kDebugMode)
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: showDevBar ? ConsolePalette.accent : null,
+              backgroundColor: showDevBar ? ConsolePalette.accentSurface : null,
+            ),
+            onPressed: () => _toggleDevToolbar(false),
+            child: label('调试', Icons.tune),
+          ),
+        if (enableSave) ...[
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: _openSaveDialog,
+            child: label('存档管理', Icons.save_outlined),
+          ),
+        ],
+        if (isWide) ...[
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: _showDesktopSidebar ? '隐藏状态栏' : '显示状态栏',
+            icon: Icon(
+              _showDesktopSidebar
+                  ? Icons.view_sidebar
+                  : Icons.view_sidebar_outlined,
+              size: 20,
+            ),
+            isSelected: _showDesktopSidebar,
+            onPressed: () =>
+                setState(() => _showDesktopSidebar = !_showDesktopSidebar),
+          ),
+        ] else
+          IconButton(
+            tooltip: '打开状态与背包栏',
+            icon: const Icon(Icons.menu_open, size: 20),
+            onPressed: _openStatusDrawer,
+          ),
       ],
     );
   }

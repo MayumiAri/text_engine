@@ -13,9 +13,7 @@
 玩家打开应用先进入 `GameLibraryPage`，可以看到所有已装配游戏、本地存档摘要与「继续上次旅程」一键续玩：
 
 ```dart
-void main() {
-  runApp(const EraGameApp());
-}
+Future<void> main() => runEraGame();
 ```
 
 如果只需要分发自己制作的几款游戏，只需在 `lib/games/games.dart` 的 `installedGames` 列表中保留你要发布的游戏即可（不需要的示范游戏直接移除那一行，Dart tree-shaking 会自动剔除未引用代码）。
@@ -25,12 +23,9 @@ void main() {
 将目标游戏的 `GameEntry` 传给 `initialGame`，应用启动即直达该游戏的标题页（或自定义 `titleSceneFactory`），同时自动隐藏顶栏的「游戏库」返回按钮：
 
 ```dart
-import 'package:flutter/material.dart';
 import 'games/my_game/my_game.dart';
 
-void main() {
-  runApp(const EraGameApp(initialGame: myNewGame));
-}
+Future<void> main() => runEraGame(initialGame: myNewGame);
 ```
 
 ---

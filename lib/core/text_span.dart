@@ -117,6 +117,44 @@ class PlainTextSpan extends EngineSpan {
   const PlainTextSpan(this.text, {this.style});
 }
 
+class DialogueSpan extends EngineSpan {
+  final String speaker;
+  final String text;
+  final EngineColor? speakerColor;
+  final EngineColor? color;
+  final bool bold;
+
+  const DialogueSpan({
+    required this.speaker,
+    required this.text,
+    this.speakerColor,
+    this.color,
+    this.bold = false,
+  });
+}
+
+class HeadingSpan extends EngineSpan {
+  final String title;
+  final String? subtitle;
+  final EngineColor? color;
+
+  const HeadingSpan(this.title, {this.subtitle, this.color});
+}
+
+class ChoiceSpan extends EngineSpan {
+  final String label;
+  final int index;
+  final Object group;
+  final EngineColor? color;
+
+  const ChoiceSpan({
+    required this.label,
+    required this.index,
+    required this.group,
+    this.color,
+  });
+}
+
 /// 可点击按钮片段（类似 ERA 中的 PRINTBUTTON / [0] 按钮）
 class ButtonSpan extends EngineSpan {
   final String text;

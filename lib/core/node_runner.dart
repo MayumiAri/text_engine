@@ -398,6 +398,7 @@ class EraNodeRunner {
     if (node is Menu) {
       final visible = node.options.where((o) => o.when).toList();
       if (visible.isEmpty) return null;
+      final group = Object();
 
       buffer.batch(() {
         if (node.title != null && node.title!.isNotEmpty) {
@@ -405,10 +406,13 @@ class EraNodeRunner {
         }
         for (int i = 0; i < visible.length; i++) {
           final opt = visible[i];
-          buffer.printButtonL(
-            '[$i] ${opt.label}',
-            i,
-            color: opt.color ?? EngineColor.accent,
+          buffer.printBlock(
+            ChoiceSpan(
+              label: opt.label,
+              index: i,
+              group: group,
+              color: opt.color,
+            ),
           );
         }
       });
@@ -416,7 +420,12 @@ class EraNodeRunner {
       MenuOption? picked;
       while (picked == null) {
         final raw = await host.waitInput(prompt: node.prompt);
-        final idx = raw is int ? raw : int.tryParse(raw.toString().trim());
+        final idx = switch (raw) {
+          ChoiceSpan choice =>
+            identical(choice.group, group) ? choice.index : null,
+          int value => value,
+          _ => int.tryParse(raw.toString().trim()),
+        };
         if (idx != null && idx >= 0 && idx < visible.length) {
           picked = visible[idx];
         } else {
@@ -546,11 +555,15 @@ class EraNodeRunner {
         buffer.printL(node.text, node.color, node.bold, node.italic);
       }
     } else if (node is Say) {
-      buffer.batch(() {
-        buffer.print('「${node.speaker}」 ',
-            color: node.speakerColor, bold: true);
-        buffer.printL(node.text, node.color, node.bold);
-      });
+      buffer.printBlock(
+        DialogueSpan(
+          speaker: node.speaker,
+          text: node.text,
+          speakerColor: node.speakerColor,
+          color: node.color,
+          bold: node.bold,
+        ),
+      );
     } else if (node is Heading) {
       buffer.printHeader(node.title,
           subtitle: node.subtitle, color: node.color);

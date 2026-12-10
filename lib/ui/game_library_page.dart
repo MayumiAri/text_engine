@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/era_core.dart';
 import '../storage/prefs_save_storage.dart';
+import 'fluent_motion.dart';
 import 'game_session_page.dart';
 import 'theme.dart';
 
@@ -38,9 +39,8 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
   LauncherPreferences get _prefs =>
       widget.launcherPrefs ?? const LauncherPreferences();
 
-  SaveStorage _storageFor(String gameId) =>
-      (widget.storageBuilder ??
-          (String id) => SharedPreferencesSaveStorage(gameId: id))(gameId);
+  SaveStorage _storageFor(String gameId) => (widget.storageBuilder ??
+      (String id) => SharedPreferencesSaveStorage(gameId: id))(gameId);
 
   @override
   void initState() {
@@ -82,14 +82,27 @@ class _GameLibraryPageState extends State<GameLibraryPage> {
 
   Future<void> _openGame(GameEntry entry, {bool resumeAutoSave = false}) async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (routeContext) => GameSessionPage(
+      PageRouteBuilder<void>(
+        transitionDuration:
+            FluentMotion.durationOf(context, FluentMotion.navigation),
+        reverseTransitionDuration:
+            FluentMotion.durationOf(context, FluentMotion.retreat),
+        pageBuilder: (routeContext, animation, secondaryAnimation) =>
+            GameSessionPage(
           entry: entry,
           resumeAutoSave: resumeAutoSave,
           storageBuilder: widget.storageBuilder,
           launcherPrefs: _prefs,
           onExitToLibrary: () => Navigator.of(routeContext).pop(),
         ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          if (MediaQuery.disableAnimationsOf(context)) return child;
+          return FluentMotion.reveal(
+            animation.drive(CurveTween(curve: FluentMotion.enterCurve)),
+            child,
+            verticalOffset: 0.022,
+          );
+        },
       ),
     );
     await _loadOverviews();

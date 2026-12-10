@@ -3,22 +3,29 @@ import 'package:flutter/material.dart';
 import 'core/era_core.dart';
 import 'games/games.dart';
 import 'storage/prefs_save_storage.dart';
+import 'ui/desktop_window.dart';
 import 'ui/game_library_page.dart';
 import 'ui/game_session_page.dart';
 import 'ui/theme.dart';
 
-void main() {
-  // 默认以「游戏合集主页」启动；
-  // 若希望打包为单款独立游戏分发，只需传入 initialGame，例如：
-  // runApp(const EraGameApp(initialGame: starportChronicleGame));
-  runApp(const EraGameApp());
+Future<void> main() => runEraGame();
+
+Future<void> runEraGame({GameEntry? initialGame}) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final desktopFrame = await configureWindowsFrame(
+    initialGame?.title ?? EraGameApp.libraryTitle,
+  );
+  runApp(EraGameApp(initialGame: initialGame, desktopFrame: desktopFrame));
 }
 
 class EraGameApp extends StatelessWidget {
+  static const libraryTitle = 'ERA 文字游戏';
+
   final List<GameEntry>? games;
   final GameEntry? initialGame;
   final SaveStorage Function(String gameId)? storageBuilder;
   final LauncherPreferences? launcherPrefs;
+  final bool desktopFrame;
 
   const EraGameApp({
     super.key,
@@ -26,16 +33,21 @@ class EraGameApp extends StatelessWidget {
     this.initialGame,
     this.storageBuilder,
     this.launcherPrefs,
+    this.desktopFrame = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final targetGame = initialGame;
+    final title = targetGame?.title ?? libraryTitle;
 
     return MaterialApp(
-      title: targetGame != null ? targetGame.title : 'ERA 游戏库 · 声明式文字游戏引擎',
+      title: title,
       debugShowCheckedModeBanner: false,
       theme: buildConsoleTheme(),
+      builder: desktopFrame
+          ? (context, child) => DesktopWindowFrame(title: title, child: child!)
+          : null,
       home: targetGame != null
           ? GameSessionPage(
               entry: targetGame,

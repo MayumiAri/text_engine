@@ -1,4 +1,5 @@
 import '../../core/era_core.dart';
+import 'characters/characters.dart';
 import 'commands.dart';
 import 'items.dart';
 import 'state_extensions.dart';
@@ -16,7 +17,7 @@ const GameEntry starportChronicleGame = GameEntry(
   version: '3.0.0',
   author: 'ERA Showcase',
   accentColor: EngineColor.accent,
-  highlights: <String>['4 个地点', '2 位同伴', '商店与装备', '分支剧情图', '自定义情报板'],
+  highlights: <String>['4 个地点', '3 位同伴', '商店与装备', '分支剧情图', '自定义情报板'],
   createModule: ChronicleGameModule.new,
 );
 

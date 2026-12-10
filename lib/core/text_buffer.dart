@@ -161,14 +161,15 @@ class TextBuffer with EngineObservable {
 
   /// 打印场景/章节标题头
   void printHeader(String title, {String? subtitle, EngineColor? color}) {
+    printBlock(HeadingSpan(title, subtitle: subtitle, color: color));
+  }
+
+  /// 独占一行的结构化内容。
+  void printBlock(EngineSpan span) {
     batch(() {
-      drawLine(char: '═', color: color ?? EngineColor.accent);
-      print(title, color: color ?? EngineColor.brightText, bold: true, fontSize: 16);
-      if (subtitle != null && subtitle.isNotEmpty) {
-        print('  ·  $subtitle', color: EngineColor.muted, fontSize: 13);
-      }
+      if (_lines.last.isNotEmpty) lineBreak();
+      _lines.last.add(span);
       lineBreak();
-      drawLine(char: '─', color: EngineColor.divider);
     });
   }
 
@@ -178,13 +179,7 @@ class TextBuffer with EngineObservable {
     String? title,
     CalloutTone tone = CalloutTone.info,
   }) {
-    batch(() {
-      if (_lines.last.isNotEmpty) {
-        lineBreak();
-      }
-      _lines.last.add(CalloutSpan(title: title, message: message, tone: tone));
-      lineBreak();
-    });
+    printBlock(CalloutSpan(title: title, message: message, tone: tone));
   }
 
   /// 打印可点击按钮 (PRINTBUTTON)
@@ -315,6 +310,18 @@ class TextBuffer with EngineObservable {
       for (final span in line) {
         if (span is PlainTextSpan) {
           buf.write(span.text);
+        } else if (span is DialogueSpan) {
+          buf.write('「${span.speaker}」 ${span.text}');
+        } else if (span is HeadingSpan) {
+          buf.writeln('════════');
+          buf.write(span.title);
+          final subtitle = span.subtitle;
+          if (subtitle != null && subtitle.isNotEmpty) {
+            buf.write('  ·  $subtitle');
+          }
+          buf.write('\n────────');
+        } else if (span is ChoiceSpan) {
+          buf.write('[${span.index}] ${span.label}');
         } else if (span is ButtonSpan) {
           buf.write(span.text);
         } else if (span is BarSpan) {

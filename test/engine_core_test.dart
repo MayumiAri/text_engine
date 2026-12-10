@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -180,20 +181,19 @@ class _CustomHudMainScene extends EraScene {
   String get id => 'custom_hud_main';
 
   @override
+  String get title => '自定义接管主界面';
+
+  @override
   EraNode build(EraContext ctx) {
     return Sequence([
-      SectionHeader('自定义接管主界面 · ${ctx.locationName}'),
+      Heading('自定义接管主界面 · ${ctx.locationName}'),
       BaseMeter(
+        '护盾',
         label: '护盾值',
-        baseKey: '护盾',
-        color: EngineColor.cyan,
+        color: EngineColor.sky,
         visibleWhen: (c) => c.base('护盾') < c.baseMax('护盾'),
       ),
-      BaseMeter(
-        label: '电量',
-        baseKey: '电量',
-        color: EngineColor.amber,
-      ),
+      const BaseMeter('电量', color: EngineColor.amber),
       Narrate('余额：${ctx.formatMoney()}'),
       const CommandButtonGroup(),
       const SystemNavBar(),
@@ -479,6 +479,95 @@ void main() {
   });
 
   group('EraEngine end-to-end declarative scenes, stories, events & saves', () {
+    test('plays a character file’s greeting and story and restores its progress', () async {
+      final storage = InMemorySaveStorage();
+      final engine = EraEngine(
+        rng: _SequenceRandom(<int>[15]),
+        saveStorage: storage,
+      );
+      addTearDown(engine.dispose);
+      engine.registerModuleFactory(starportChronicleGame.createModule);
+      await engine.start(skipTitle: true);
+
+      Future<void> waitUntil(bool Function() ready) async {
+        final completion = Completer<void>();
+        void check() {
+          if (!completion.isCompleted && ready()) completion.complete();
+        }
+
+        engine.addListener(check);
+        try {
+          check();
+          await completion.future.timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => fail(
+              'Timed out in ${engine.currentScene?.id}, '
+              'turn ${engine.turnCount}, prompt ${engine.inputPrompt}:\n'
+              '${engine.buffer.toPlainText()}',
+            ),
+          );
+        } finally {
+          engine.removeListener(check);
+        }
+      }
+
+      expect(engine.target?.id, 'aria');
+      expect(engine.getStory('aria_archive_talk'), isNotNull);
+      expect(engine.getStory('aria_bond_event'), isNotNull);
+      expect(engine.registry.events.map((event) => event.id),
+          contains('evt_aria_bond_100'));
+      expect(engine.state.characters['nora']?.name, '诺拉');
+
+      engine.switchTarget('nora');
+      engine.sendInput(6);
+      await waitUntil(() =>
+          engine.currentScene is HarborBoardScene && engine.isWaitingInput);
+      expect(engine.buffer.toPlainText(), contains('风经过不同的楼梯'));
+      engine.sendInput(0);
+      await waitUntil(
+          () => engine.currentScene is MainHubScene && engine.isWaitingInput);
+
+      engine.sendInput(901);
+      await waitUntil(
+          () => engine.currentScene is TravelScene && engine.isWaitingInput);
+      engine.sendInput('旧观星台');
+      await waitUntil(() =>
+          engine.isWaitingInput &&
+          engine.buffer.toPlainText().contains('站到粉笔线旁，仔细听回声'));
+      engine.sendInput(0);
+      await waitUntil(() =>
+          engine.currentScene is MainHubScene &&
+          engine.isWaitingInput &&
+          engine.cflag<bool>('heard_dome_echo', actor: 'nora') == true);
+      expect(engine.base('好感度', actor: 'nora'), 45);
+      expect(engine.state.triggeredEvents, contains('nora.first_observatory_visit'));
+
+      final turnBeforeConversation = engine.turnCount;
+      engine.sendInput(1);
+      await waitUntil(() =>
+          engine.turnCount > turnBeforeConversation && engine.isWaitingInput);
+      expect(engine.buffer.toPlainText(), contains('下次听见两声回响'));
+      final savedFavor = engine.base('好感度', actor: 'nora');
+
+      await engine.saveManager.saveToSlot(
+        slotId: 'slot_1',
+        state: engine.state,
+        locationName: engine.locationName,
+      );
+      final restored = EraEngine(saveStorage: storage);
+      addTearDown(restored.dispose);
+      restored.registerModuleFactory(starportChronicleGame.createModule);
+      expect(await restored.loadFromSlot('slot_1'), isTrue);
+      expect(restored.target?.id, 'nora');
+      expect(restored.cflag<bool>('heard_dome_echo', actor: 'nora'), isTrue);
+      expect(restored.base('好感度', actor: 'nora'), savedFavor);
+
+      restored.buffer.clear();
+      await restored.onChangeLocation('harbor_square');
+      await restored.onChangeLocation('observatory');
+      expect(restored.buffer.toPlainText(), isNot(contains('穹顶下的回声')));
+    });
+
     test('routes scene ActionButtons, runs custom HarborBoardScene, events & JSON saves', () async {
       final engine = EraEngine(rng: _SequenceRandom(<int>[15]));
       engine.registerModuleFactory(starportChronicleGame.createModule);

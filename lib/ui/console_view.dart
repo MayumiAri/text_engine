@@ -7,6 +7,7 @@ import '../core/era_node.dart';
 import '../core/text_buffer.dart';
 import '../core/text_span.dart';
 import '../core/ui_config.dart';
+import 'fluent_motion.dart';
 import 'theme.dart';
 
 /// 现代 ERA 文字控制台视图：
@@ -32,23 +33,43 @@ class ConsoleView extends StatefulWidget {
   State<ConsoleView> createState() => _ConsoleViewState();
 }
 
-class _ConsoleViewState extends State<ConsoleView> {
+class _ConsoleViewState extends State<ConsoleView>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _inputController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   final GlobalKey _anchorLineKey = GlobalKey();
+  late final AnimationController _sceneMotion;
+  late final Animation<double> _sceneProgress;
+  String? _sceneId;
+  bool _disableMotion = false;
 
   String _selectedCategory = '全部';
-  bool _quickActionsExpanded = true;
+  bool? _quickActionsExpanded;
   int _lastAppliedScrollRevision = -1;
   bool _showScrollToBottom = false;
 
   @override
   void initState() {
     super.initState();
+    _sceneId = widget.engine.currentScene?.id;
+    _sceneMotion = AnimationController(
+      vsync: this,
+      duration: FluentMotion.content,
+      value: 1,
+    );
+    _sceneProgress =
+        _sceneMotion.drive(CurveTween(curve: FluentMotion.enterCurve));
     _scrollController.addListener(_updateScrollToBottomVisibility);
     widget.engine.buffer.addListener(_onBufferChanged);
     widget.engine.addListener(_onEngineChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableMotion = MediaQuery.disableAnimationsOf(context);
+    if (_disableMotion && _sceneMotion.isAnimating) _sceneMotion.value = 1;
   }
 
   @override
@@ -59,6 +80,8 @@ class _ConsoleViewState extends State<ConsoleView> {
       oldWidget.engine.removeListener(_onEngineChanged);
       widget.engine.buffer.addListener(_onBufferChanged);
       widget.engine.addListener(_onEngineChanged);
+      _sceneId = widget.engine.currentScene?.id;
+      _sceneMotion.value = 1;
       _lastAppliedScrollRevision = -1;
     }
   }
@@ -68,6 +91,7 @@ class _ConsoleViewState extends State<ConsoleView> {
     _scrollController.removeListener(_updateScrollToBottomVisibility);
     widget.engine.buffer.removeListener(_onBufferChanged);
     widget.engine.removeListener(_onEngineChanged);
+    _sceneMotion.dispose();
     _scrollController.dispose();
     _inputController.dispose();
     _inputFocusNode.dispose();
@@ -77,8 +101,8 @@ class _ConsoleViewState extends State<ConsoleView> {
   void _updateScrollToBottomVisibility() {
     if (!mounted || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
-    final shouldShow = pos.maxScrollExtent > 120 &&
-        (pos.maxScrollExtent - pos.pixels) > 120;
+    final shouldShow =
+        pos.maxScrollExtent > 120 && (pos.maxScrollExtent - pos.pixels) > 120;
     if (shouldShow != _showScrollToBottom) {
       setState(() => _showScrollToBottom = shouldShow);
     }
@@ -92,6 +116,11 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   void _onEngineChanged() {
     if (!mounted) return;
+    final nextSceneId = widget.engine.currentScene?.id;
+    if (nextSceneId != null && nextSceneId != _sceneId) {
+      if (!_disableMotion) _sceneMotion.forward(from: 0);
+      _sceneId = nextSceneId;
+    }
     setState(() {});
   }
 
@@ -125,7 +154,7 @@ class _ConsoleViewState extends State<ConsoleView> {
             Scrollable.ensureVisible(
               anchorCtx,
               alignment: 0.04,
-              duration: const Duration(milliseconds: 160),
+              duration: _disableMotion ? Duration.zero : FluentMotion.retreat,
               curve: Curves.easeOutCubic,
             );
           } else {
@@ -140,9 +169,14 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   void _scrollToBottom() {
     if (!_scrollController.hasClients) return;
+    final bottom = _scrollController.position.maxScrollExtent;
+    if (_disableMotion) {
+      _scrollController.jumpTo(bottom);
+      return;
+    }
     _scrollController.animateTo(
-      _scrollController.position.maxScrollExtent,
-      duration: const Duration(milliseconds: 150),
+      bottom,
+      duration: FluentMotion.retreat,
       curve: Curves.easeOutCubic,
     );
   }
@@ -169,19 +203,29 @@ class _ConsoleViewState extends State<ConsoleView> {
   @override
   Widget build(BuildContext context) {
     final lines = widget.engine.buffer.lines;
-    final quickActions = widget.engine.getCurrentQuickActions();
+    final engine = widget.engine;
+    final quickActions = engine.isWaitingSceneInput
+        ? engine.getCurrentQuickActions()
+        : const <QuickActionItem>[];
+    final activeChoiceGroup = engine.isWaitingInput &&
+            !engine.isWaitingSceneInput &&
+            !engine.isWaitingAnyKey
+        ? lines.reversed
+            .expand((line) => line.reversed)
+            .whereType<ChoiceSpan>()
+            .firstOrNull
+            ?.group
+        : null;
     final categories = _extractCategories(quickActions);
-    final activeCategory = categories.contains(_selectedCategory)
-        ? _selectedCategory
-        : '全部';
+    final activeCategory =
+        categories.contains(_selectedCategory) ? _selectedCategory : '全部';
     final filteredActions = activeCategory == '全部'
         ? quickActions
         : quickActions.where((a) => a.category == activeCategory).toList();
 
     final directive = widget.engine.buffer.scrollDirective;
-    final anchorIndex = directive.mode == ScrollMode.anchor
-        ? directive.anchorLineIndex
-        : -1;
+    final anchorIndex =
+        directive.mode == ScrollMode.anchor ? directive.anchorLineIndex : -1;
 
     return ColoredBox(
       color: ConsolePalette.canvas,
@@ -201,24 +245,28 @@ class _ConsoleViewState extends State<ConsoleView> {
                       onTap: widget.engine.isWaitingAnyKey
                           ? () => widget.engine.sendInput('__continue__')
                           : null,
-                      child: SelectionArea(
-                        child: SingleChildScrollView(
-                          controller: _scrollController,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: widget.isCompact ? 14 : 24,
-                            vertical: widget.isCompact ? 14 : 20,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (int i = 0; i < lines.length; i++)
-                                i == anchorIndex
-                                    ? KeyedSubtree(
-                                        key: _anchorLineKey,
-                                        child: _buildLine(lines[i]),
-                                      )
-                                    : _buildLine(lines[i]),
-                            ],
+                      child: FluentMotion.reveal(
+                        _sceneProgress,
+                        SelectionArea(
+                          child: SingleChildScrollView(
+                            controller: _scrollController,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: widget.isCompact ? 16 : 32,
+                              vertical: widget.isCompact ? 18 : 28,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (int i = 0; i < lines.length; i++)
+                                  i == anchorIndex
+                                      ? KeyedSubtree(
+                                          key: _anchorLineKey,
+                                          child: _buildLine(
+                                              lines[i], activeChoiceGroup),
+                                        )
+                                      : _buildLine(lines[i], activeChoiceGroup),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -303,17 +351,17 @@ class _ConsoleViewState extends State<ConsoleView> {
             ),
 
           // 3. 分类快捷指令栏（底部拇指主交互区）
-          if (!widget.engine.isWaitingAnyKey && quickActions.isNotEmpty)
+          if (quickActions.isNotEmpty)
             _buildQuickActionBar(categories, activeCategory, filteredActions),
 
           // 4. 底部命令行输入行与移动端拇指快捷按钮
-          _buildBottomCommandBar(),
+          _buildBottomCommandBar(hasChoices: activeChoiceGroup != null),
         ],
       ),
     );
   }
 
-  Widget _buildBottomCommandBar() {
+  Widget _buildBottomCommandBar({required bool hasChoices}) {
     final compact = widget.isCompact;
     final buttonHeight = compact ? 40.0 : 36.0;
 
@@ -333,33 +381,40 @@ class _ConsoleViewState extends State<ConsoleView> {
           ),
           child: Row(
             children: [
-              const Text(
-                '> ',
-                style: TextStyle(
-                  color: ConsolePalette.accent,
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
-              ),
               Expanded(
                 child: TextField(
                   controller: _inputController,
                   focusNode: _inputFocusNode,
                   style: const TextStyle(
                     color: ConsolePalette.textPrimary,
-                    fontFamily: 'monospace',
                     fontSize: 14,
                   ),
                   decoration: InputDecoration(
-                    hintText: compact ? '输入编号或指令...' : widget.engine.inputPrompt,
+                    hintText: compact
+                        ? (hasChoices ? '输入选项编号' : '输入编号或指令')
+                        : widget.engine.inputPrompt,
                     hintStyle: const TextStyle(
                       color: ConsolePalette.textMuted,
                       fontSize: 13,
                     ),
-                    border: InputBorder.none,
+                    filled: true,
+                    fillColor: ConsolePalette.canvas,
+                    border: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(6)),
+                      borderSide: BorderSide(color: ConsolePalette.border),
+                    ),
+                    enabledBorder: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(6)),
+                      borderSide: BorderSide(color: ConsolePalette.border),
+                    ),
+                    focusedBorder: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(6)),
+                      borderSide:
+                          BorderSide(color: ConsolePalette.accent, width: 2),
+                    ),
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
                   ),
                   onSubmitted: _submitInput,
                 ),
@@ -405,15 +460,11 @@ class _ConsoleViewState extends State<ConsoleView> {
               ],
               SizedBox(
                 height: buttonHeight,
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: ConsolePalette.accent,
-                    side: const BorderSide(color: ConsolePalette.border),
-                    padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding:
+                        EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
                     minimumSize: Size(44, buttonHeight),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
                   ),
                   onPressed: () => _submitInput(_inputController.text),
                   child: const Text('发送', style: TextStyle(fontSize: 13)),
@@ -440,197 +491,81 @@ class _ConsoleViewState extends State<ConsoleView> {
     List<QuickActionItem> filteredActions,
   ) {
     final compact = widget.isCompact;
-    final showCategoryRow = categories.length > 2 || compact;
-
-    final actionWrap = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: filteredActions.map((action) {
-        final button = OutlinedButton(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: action.isPrimary
-                ? ConsolePalette.canvas
-                : ConsolePalette.textPrimary,
-            backgroundColor: action.isPrimary
-                ? ConsolePalette.accent
-                : ConsolePalette.panelElevated,
-            side: BorderSide(
-              color: action.isPrimary
-                  ? ConsolePalette.accent
-                  : ConsolePalette.border,
-            ),
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 12 : 12,
-              vertical: compact ? 9 : 8,
-            ),
-            minimumSize: Size(0, compact ? 40 : 36),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          onPressed: action.enabled
-              ? () => widget.engine.sendInput(action.inputValue)
-              : null,
-          child: Text(
-            action.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13,
-              fontFamily: 'monospace',
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        );
-
-        if (action.subtitle != null && action.subtitle!.isNotEmpty) {
-          return Tooltip(message: action.subtitle!, child: button);
-        }
-        return button;
-      }).toList(),
-    );
+    final expanded = _quickActionsExpanded ?? compact;
 
     return Container(
       width: double.infinity,
-      decoration: const BoxDecoration(
-        color: ConsolePalette.panel,
-        border: Border(
-          top: BorderSide(color: ConsolePalette.border),
-        ),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        compact ? 12 : 16,
-        compact ? 8 : 10,
-        compact ? 12 : 16,
-        compact ? 8 : 10,
-      ),
+      color: ConsolePalette.panel,
+      padding: EdgeInsets.fromLTRB(compact ? 10 : 16, 4, compact ? 10 : 16, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showCategoryRow)
-            Padding(
-              padding: EdgeInsets.only(
-                bottom: (!compact || _quickActionsExpanded) ? 8 : 0,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: categories.length > 2
-                        ? SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: categories.map((cat) {
-                                final selected = cat == activeCategory;
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: InkWell(
-                                    mouseCursor: SystemMouseCursors.click,
-                                    onTap: () => setState(() {
-                                      _selectedCategory = cat;
-                                      _quickActionsExpanded = true;
-                                    }),
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: Container(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: compact ? 6 : 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? ConsolePalette.panelElevated
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(
-                                          color: selected
-                                              ? ConsolePalette.accent
-                                              : Colors.transparent,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        cat,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: selected
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                          color: selected
-                                              ? ConsolePalette.accent
-                                              : ConsolePalette.textMuted,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
+          Row(
+            children: [
+              if (expanded)
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: 4,
+                      children: [
+                        for (final category in categories)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: category == activeCategory
+                                  ? ConsolePalette.accent
+                                  : ConsolePalette.textMuted,
+                              backgroundColor: category == activeCategory
+                                  ? ConsolePalette.accentSurface
+                                  : null,
+                              minimumSize: const Size(0, 34),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
                             ),
-                          )
-                        : Text(
-                            '快捷操作 (${filteredActions.length})',
-                            style: const TextStyle(
-                              color: ConsolePalette.textMuted,
-                              fontSize: 12,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
+                            onPressed: () =>
+                                setState(() => _selectedCategory = category),
+                            child: Text(category,
+                                style: const TextStyle(fontSize: 12)),
                           ),
+                      ],
+                    ),
                   ),
-                  if (compact && widget.onOpenLogDialog != null) ...[
-                    const SizedBox(width: 6),
-                    InkWell(
-                      mouseCursor: SystemMouseCursors.click,
-                      onTap: widget.onOpenLogDialog,
-                      borderRadius: BorderRadius.circular(6),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        child: Text(
-                          '回看',
-                          style: TextStyle(
-                            color: ConsolePalette.accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (compact) ...[
-                    const SizedBox(width: 4),
-                    InkWell(
-                      mouseCursor: SystemMouseCursors.click,
-                      onTap: () => setState(
-                        () => _quickActionsExpanded = !_quickActionsExpanded,
-                      ),
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        child: Text(
-                          _quickActionsExpanded ? '收起' : '展开',
-                          style: const TextStyle(
-                            color: ConsolePalette.textMuted,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+                )
+              else
+                const Spacer(),
+              if (compact && widget.onOpenLogDialog != null)
+                TextButton(
+                  onPressed: widget.onOpenLogDialog,
+                  child: const Text('回看'),
+                ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () =>
+                    setState(() => _quickActionsExpanded = !expanded),
+                icon: Icon(expanded ? Icons.expand_more : Icons.expand_less,
+                    size: 16),
+                label: Text(expanded ? '收起' : '快捷操作'),
               ),
-            ),
-          if (!compact)
-            actionWrap
-          else if (_quickActionsExpanded)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 152),
-              child: SingleChildScrollView(
-                child: SizedBox(
-                  width: double.infinity,
-                  child: actionWrap,
+            ],
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 144),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final action in filteredActions)
+                        _quickActionButton(action),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -639,19 +574,49 @@ class _ConsoleViewState extends State<ConsoleView> {
     );
   }
 
-  Widget _buildLine(List<EngineSpan> line) {
+  Widget _quickActionButton(QuickActionItem action) {
+    final button = OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ConsolePalette.textPrimary,
+        backgroundColor: action.isPrimary
+            ? ConsolePalette.accentSurface
+            : ConsolePalette.panelElevated,
+        side: const BorderSide(color: ConsolePalette.border),
+        minimumSize: Size(0, widget.isCompact ? 40 : 36),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+      onPressed: action.enabled
+          ? () => widget.engine.sendInput(action.inputValue)
+          : null,
+      child: Text(
+        action.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+    final subtitle = action.subtitle;
+    return subtitle == null || subtitle.isEmpty
+        ? button
+        : Tooltip(message: subtitle, child: button);
+  }
+
+  Widget _buildLine(List<EngineSpan> line, Object? activeChoiceGroup) {
     if (line.isEmpty) {
       return const SizedBox(height: 10);
     }
 
-    // 独占整行的片段直接按全宽渲染（分割线 / 提示块 / 数值进度条），避免窄屏下横向溢出
+    // 结构化片段独占整行，保留正文和操作之间的视觉层次。
     if (line.length == 1 &&
         (line.first is DividerSpan ||
             line.first is CalloutSpan ||
-            line.first is BarSpan)) {
+            line.first is BarSpan ||
+            line.first is HeadingSpan ||
+            line.first is DialogueSpan ||
+            line.first is ChoiceSpan)) {
       return Padding(
-        padding: EdgeInsets.symmetric(vertical: line.first is BarSpan ? 3.5 : 6),
-        child: _buildSpan(line.first),
+        padding:
+            EdgeInsets.symmetric(vertical: line.first is BarSpan ? 3.5 : 6),
+        child: _buildSpan(line.first, activeChoiceGroup),
       );
     }
 
@@ -660,17 +625,17 @@ class _ConsoleViewState extends State<ConsoleView> {
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         runSpacing: 6,
-        children: line.map(_buildSpan).toList(),
+        children:
+            line.map((span) => _buildSpan(span, activeChoiceGroup)).toList(),
       ),
     );
   }
 
-  Widget _buildSpan(EngineSpan span) {
+  Widget _buildSpan(EngineSpan span, Object? activeChoiceGroup) {
     const defaultStyle = TextStyle(
       color: ConsolePalette.textBody,
-      fontFamily: 'monospace',
-      fontSize: 14,
-      height: 1.6,
+      fontSize: 15,
+      height: 1.7,
       fontFeatures: [FontFeature.tabularFigures()],
     );
 
@@ -685,13 +650,21 @@ class _ConsoleViewState extends State<ConsoleView> {
               : null,
           fontWeight: (s?.bold ?? false) ? FontWeight.w600 : FontWeight.w400,
           fontStyle: (s?.italic ?? false) ? FontStyle.italic : FontStyle.normal,
-          fontSize: s?.fontSize ?? 14,
+          fontSize: s?.fontSize,
         ),
       );
     }
 
+    if (span is HeadingSpan) return _buildHeading(span);
+    if (span is DialogueSpan) return _buildDialogue(span);
+    if (span is ChoiceSpan) {
+      return _buildChoice(span,
+          active: identical(span.group, activeChoiceGroup));
+    }
+
     if (span is ButtonSpan) {
-      final fg = span.enabled
+      final enabled = span.enabled && activeChoiceGroup == null;
+      final fg = enabled
           ? ConsolePalette.fromEngineColor(
               span.style?.color,
               fallback: ConsolePalette.accent,
@@ -699,10 +672,9 @@ class _ConsoleViewState extends State<ConsoleView> {
           : ConsolePalette.textMuted;
 
       final btn = InkWell(
-        mouseCursor: span.enabled
-            ? SystemMouseCursors.click
-            : SystemMouseCursors.basic,
-        onTap: span.enabled ? () => widget.engine.sendInput(span.value) : null,
+        mouseCursor:
+            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onTap: enabled ? () => widget.engine.sendInput(span.value) : null,
         hoverColor: ConsolePalette.panelElevated,
         borderRadius: BorderRadius.circular(5),
         child: Container(
@@ -712,11 +684,9 @@ class _ConsoleViewState extends State<ConsoleView> {
           ),
           margin: const EdgeInsets.only(right: 8, top: 2, bottom: 2),
           decoration: BoxDecoration(
-            color: span.enabled
-                ? ConsolePalette.panel
-                : ConsolePalette.canvas,
+            color: enabled ? ConsolePalette.panel : ConsolePalette.canvas,
             border: Border.all(
-              color: span.enabled
+              color: enabled
                   ? ConsolePalette.border
                   : ConsolePalette.border.withValues(alpha: 0.45),
             ),
@@ -726,6 +696,7 @@ class _ConsoleViewState extends State<ConsoleView> {
             span.text,
             style: defaultStyle.copyWith(
               color: fg,
+              fontSize: 14,
               fontWeight: (span.style?.bold ?? false)
                   ? FontWeight.w600
                   : FontWeight.w500,
@@ -754,14 +725,18 @@ class _ConsoleViewState extends State<ConsoleView> {
         return Row(
           children: [
             Expanded(child: Divider(color: lineColor, thickness: 1, height: 1)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                span.title!,
-                style: defaultStyle.copyWith(
-                  color: ConsolePalette.textMuted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
+            Flexible(
+              flex: 8,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  span.title!,
+                  textAlign: TextAlign.center,
+                  style: defaultStyle.copyWith(
+                    color: ConsolePalette.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ),
@@ -816,128 +791,190 @@ class _ConsoleViewState extends State<ConsoleView> {
     return const SizedBox.shrink();
   }
 
-  /// 响应式数值进度条：
-  /// 窄屏（< 460px）自动切换为弹性 LinearProgressIndicator，彻底消除固定 ASCII 字符宽度溢出；
-  /// 宽屏保留经典终端方块进度条并受安全约束保护。
-  Widget _buildBarSpan(BarSpan span, TextStyle defaultStyle) {
-    final ratio = span.max > 0
-        ? (span.current / span.max).clamp(0.0, 1.0)
-        : 0.0;
-    final filledColor = ConsolePalette.fromEngineColor(
-      span.filledColor,
-      fallback: ConsolePalette.emerald,
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 600.0;
-        final useResponsiveBar = widget.isCompact || maxW < 460;
-
-        if (useResponsiveBar) {
-          return Row(
-            children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth: 72,
-                  maxWidth: maxW < 340 ? 84 : 104,
-                ),
-                child: Text(
-                  span.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: defaultStyle.copyWith(
-                    color: ConsolePalette.textMuted,
-                    fontSize: 13,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 7,
-                    backgroundColor: ConsolePalette.panelElevated,
-                    valueColor: AlwaysStoppedAnimation<Color>(filledColor),
-                  ),
-                ),
-              ),
-              if (span.showValues) ...[
-                const SizedBox(width: 10),
-                Text(
-                  '${span.current}/${span.max}',
-                  style: defaultStyle.copyWith(
-                    color: ConsolePalette.textPrimary,
-                    fontSize: 12.5,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ],
-          );
-        }
-
-        final filled = (ratio * span.length).round();
-        final empty = span.length - filled;
-
-        return Row(
-          mainAxisSize: MainAxisSize.min,
+  Widget _buildHeading(HeadingSpan span) {
+    final subtitle = span.subtitle;
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: 112,
+            Text(
+              span.title,
+              style: TextStyle(
+                color: ConsolePalette.fromEngineColor(
+                  span.color,
+                  fallback: ConsolePalette.textPrimary,
+                ),
+                fontSize: widget.isCompact ? 23 : 28,
+                fontWeight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
+            if (subtitle != null && subtitle.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: ConsolePalette.textMuted,
+                  fontSize: 13,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDialogue(DialogueSpan span) {
+    final speakerColor = ConsolePalette.fromEngineColor(
+      span.speakerColor,
+      fallback: ConsolePalette.accent,
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          speakerColor.withValues(alpha: 0.06),
+          ConsolePalette.panelElevated,
+        ),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: ConsolePalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            span.speaker,
+            style: TextStyle(
+              color: speakerColor,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            span.text,
+            style: TextStyle(
+              color: ConsolePalette.fromEngineColor(span.color),
+              fontSize: 16,
+              height: 1.65,
+              fontWeight: span.bold ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChoice(ChoiceSpan span, {required bool active}) {
+    final accent = ConsolePalette.fromEngineColor(
+      span.color,
+      fallback: ConsolePalette.accent,
+    );
+    return OutlinedButton(
+      onPressed: active ? () => widget.engine.sendInput(span) : null,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ConsolePalette.textPrimary,
+        disabledForegroundColor: ConsolePalette.textMuted,
+        backgroundColor: ConsolePalette.panelElevated,
+        disabledBackgroundColor: ConsolePalette.panel,
+        minimumSize: const Size(0, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      ).copyWith(
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return const BorderSide(color: ConsolePalette.accent, width: 2);
+          }
+          return const BorderSide(color: ConsolePalette.border);
+        }),
+      ),
+      child: Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color:
+                  active ? ConsolePalette.accentSurface : ConsolePalette.canvas,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Text(
+                span.index.toString(),
+                style: TextStyle(
+                  color: active ? accent : ConsolePalette.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              span.label,
+              style: const TextStyle(fontSize: 14, height: 1.45),
+            ),
+          ),
+          if (active) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, size: 17, color: accent),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBarSpan(BarSpan span, TextStyle defaultStyle) {
+    final ratio =
+        span.max > 0 ? (span.current / span.max).clamp(0.0, 1.0) : 0.0;
+    final width = (200.0 + span.length * 14).clamp(280.0, 560.0);
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: width),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
               child: Text(
                 span.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: defaultStyle.copyWith(color: ConsolePalette.textMuted),
-              ),
-            ),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '[',
-                      style: defaultStyle.copyWith(
-                        color: ConsolePalette.textMuted,
-                      ),
-                    ),
-                    Text(
-                      '█' * filled,
-                      style: defaultStyle.copyWith(color: filledColor),
-                    ),
-                    Text(
-                      '░' * empty,
-                      style: defaultStyle.copyWith(color: ConsolePalette.border),
-                    ),
-                    Text(
-                      ']',
-                      style: defaultStyle.copyWith(
-                        color: ConsolePalette.textMuted,
-                      ),
-                    ),
-                    if (span.showValues) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '${span.current}/${span.max}',
-                        style: defaultStyle.copyWith(
-                          color: ConsolePalette.textPrimary,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ],
+                style: defaultStyle.copyWith(
+                  color: ConsolePalette.textMuted,
+                  fontSize: 13,
+                  height: 1.4,
                 ),
               ),
             ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 6,
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 5,
+                borderRadius: const BorderRadius.all(Radius.circular(4)),
+                backgroundColor: ConsolePalette.panelElevated,
+                color: ConsolePalette.fromEngineColor(span.filledColor),
+                semanticsLabel: span.label,
+              ),
+            ),
+            if (span.showValues) ...[
+              const SizedBox(width: 12),
+              Flexible(
+                flex: 3,
+                child: Text(
+                  '${span.current}/${span.max}',
+                  style: defaultStyle.copyWith(fontSize: 12, height: 1.4),
+                ),
+              ),
+            ],
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }

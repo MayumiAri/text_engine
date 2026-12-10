@@ -1,15 +1,55 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:text_engine/games/games.dart';
 import 'package:text_engine/main.dart';
+import 'package:text_engine/ui/desktop_window.dart';
+import 'package:window_manager/window_manager.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('EraGameApp launches GameLibraryPage, plays Starport Chronicle, and exposes debug toolbar in debug mode', (
+  testWidgets(
+      'Windows caption sets up the frame and dispatches its window controls',
+      (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method.startsWith('is') ? false : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    expect(await configureWindowsFrame('ERA 文字游戏'), isTrue);
+    final style =
+        calls.singleWhere((call) => call.method == 'setTitleBarStyle');
+    expect(style.arguments, {
+      'titleBarStyle': 'hidden',
+      'windowButtonVisibility': false,
+    });
+
+    await tester.pumpWidget(const EraGameApp(desktopFrame: true));
+    await tester.pumpAndSettle();
+    final captionButtons = find.byType(WindowCaptionButton);
+    expect(captionButtons, findsNWidgets(3));
+    for (var index = 0; index < 3; index++) {
+      await tester.tap(captionButtons.at(index));
+      await tester.pump();
+    }
+    expect(calls.map((call) => call.method),
+        containsAllInOrder(['minimize', 'maximize', 'close']));
+  });
+
+  testWidgets(
+      'EraGameApp launches GameLibraryPage, plays Starport Chronicle, and exposes debug toolbar in debug mode',
+      (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -90,7 +130,79 @@ void main() {
     expect(find.textContaining('开始新旅程'), findsWidgets);
   });
 
-  testWidgets('Mobile narrow viewport (375x812) renders without overflow and opens swipe status drawer from bottom dock', (
+  testWidgets(
+      'Story choices replace the action dock and disable after selection',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    await tester.pumpWidget(
+      const EraGameApp(initialGame: starportChronicleGame),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('开始新旅程').first);
+    await tester.pumpAndSettle();
+
+    Future<void> enterCommand(String command) async {
+      await tester.enterText(find.byType(TextField), command);
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+    }
+
+    await enterCommand('901');
+    await enterCommand('旧观星台');
+    expect(find.text('诺拉'), findsOneWidget);
+    expect(find.text('输入选项编号'), findsOneWidget);
+    expect(find.text('全部'), findsNothing);
+
+    final choiceLabel = find.text('站到粉笔线旁，仔细听回声');
+    final choice = find.ancestor(
+      of: choiceLabel,
+      matching: find.byType(OutlinedButton),
+    );
+    expect(tester.widget<OutlinedButton>(choice).onPressed, isNotNull);
+
+    tester.view.physicalSize = const Size(1600, 980);
+    await tester.pumpAndSettle();
+    final widthWithSidebar = tester.getSize(choice).width;
+    expect(widthWithSidebar, greaterThan(1000));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('隐藏状态栏'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final midAnimationWidth = tester.getSize(choice).width;
+    expect(midAnimationWidth, greaterThan(widthWithSidebar));
+    expect(midAnimationWidth, lessThan(widthWithSidebar + 340));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(choice).width, greaterThan(widthWithSidebar + 300));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pump();
+    await tester.tap(find.byTooltip('显示状态栏'));
+    await tester.pump();
+    expect(tester.getSize(choice).width, closeTo(widthWithSidebar, 1));
+
+    tester.view.physicalSize = const Size(390, 820);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(choiceLabel);
+    await tester.tap(choiceLabel);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<OutlinedButton>(choice).onPressed, isNull);
+    expect(find.textContaining('第二声更轻'), findsOneWidget);
+    expect(find.text('全部'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Mobile narrow viewport (375x812) renders without overflow and opens swipe status drawer from bottom dock',
+      (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(375, 812);

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/game_state.dart';
 import '../core/item_system.dart';
+import 'fluent_motion.dart';
 import 'theme.dart';
 
 /// 侧边角色状态与背包面板（宽屏固定右侧栏，窄屏复用为可展开抽屉）。
@@ -65,18 +66,10 @@ class _StatusSidebarState extends State<StatusSidebar> {
     final upcoming = cal.upcomingSchedules;
     final showCalBlock = ui.showCalendarDetails &&
         hasCharacters &&
-        (cal.isHoliday ||
-            upcoming.isNotEmpty ||
-            cal.seasonName.isNotEmpty);
+        (cal.isHoliday || upcoming.isNotEmpty || cal.seasonName.isNotEmpty);
 
-    return Container(
+    return SizedBox(
       width: widget.width,
-      decoration: const BoxDecoration(
-        color: ConsolePalette.panel,
-        border: Border(
-          left: BorderSide(color: ConsolePalette.border),
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -86,15 +79,24 @@ class _StatusSidebarState extends State<StatusSidebar> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  locationName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: ConsolePalette.textPrimary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    const Icon(Icons.place_outlined,
+                        size: 18, color: ConsolePalette.accent),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        locationName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ConsolePalette.textPrimary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -114,8 +116,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
                       [
                         if (cal.seasonName.isNotEmpty)
                           '${cal.seasonName}季 · 第 ${cal.weekNumber} 周',
-                        if (cal.isHoliday)
-                          '节日：${cal.holidayNames.join(' / ')}',
+                        if (cal.isHoliday) '节日：${cal.holidayNames.join(' / ')}',
                       ].join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -147,9 +148,7 @@ class _StatusSidebarState extends State<StatusSidebar> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            item.isToday
-                                ? '今日'
-                                : '余 ${item.daysRemaining} 天',
+                            item.isToday ? '今日' : '余 ${item.daysRemaining} 天',
                             style: TextStyle(
                               color: item.isToday
                                   ? ConsolePalette.amber
@@ -173,22 +172,13 @@ class _StatusSidebarState extends State<StatusSidebar> {
           if (ui.enableInventory) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: ConsolePalette.canvas,
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: ConsolePalette.border),
-                ),
-                child: Row(
-                  children: [
-                    _buildSegmentTab(0, '角色与属性'),
-                    _buildSegmentTab(1, '背包 (${state.inventory.length})'),
-                  ],
-                ),
+              child: Row(
+                children: [
+                  _buildSegmentTab(0, '角色与属性'),
+                  _buildSegmentTab(1, '背包 (${state.inventory.length})'),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
           ],
           const Divider(height: 1, color: ConsolePalette.border),
 
@@ -207,9 +197,31 @@ class _StatusSidebarState extends State<StatusSidebar> {
                       ),
                     ),
                   )
-                : effectiveTab == 0
-                    ? _buildCharacterTab(state)
-                    : _buildInventoryTab(state),
+                : AnimatedSwitcher(
+                    duration:
+                        FluentMotion.durationOf(context, FluentMotion.content),
+                    switchInCurve: FluentMotion.enterCurve,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder: (child, animation) =>
+                        FluentMotion.reveal(animation, child),
+                    layoutBuilder: (current, previous) => Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        for (final child in previous)
+                          ExcludeSemantics(
+                            child: ExcludeFocus(
+                                child: IgnorePointer(child: child)),
+                          ),
+                        if (current != null) current,
+                      ],
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey(effectiveTab),
+                      child: effectiveTab == 0
+                          ? _buildCharacterTab(state)
+                          : _buildInventoryTab(state),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -219,25 +231,31 @@ class _StatusSidebarState extends State<StatusSidebar> {
   Widget _buildSegmentTab(int index, String label) {
     final active = _activeTab == index;
     return Expanded(
-      child: InkWell(
-        mouseCursor: SystemMouseCursors.click,
-        onTap: () => setState(() => _activeTab = index),
-        borderRadius: BorderRadius.circular(5),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          alignment: Alignment.center,
+      child: Semantics(
+        selected: active,
+        child: AnimatedContainer(
+          duration: FluentMotion.durationOf(context, FluentMotion.content),
+          curve: FluentMotion.enterCurve,
           decoration: BoxDecoration(
-            color: active ? ConsolePalette.panelElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(5),
+            border: Border(
+              bottom: BorderSide(
+                color: active ? ConsolePalette.accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
           ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-              color: active ? ConsolePalette.accent : ConsolePalette.textMuted,
+          child: TextButton(
+            onPressed: () => setState(() => _activeTab = index),
+            style: TextButton.styleFrom(
+              foregroundColor:
+                  active ? ConsolePalette.accent : ConsolePalette.textMuted,
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400),
             ),
           ),
         ),
@@ -260,125 +278,147 @@ class _StatusSidebarState extends State<StatusSidebar> {
             .toList();
 
     return ListView(
+      key: const PageStorageKey<String>('character-status'),
       padding: const EdgeInsets.all(16),
       children: [
-        _buildSectionTitle('${master.name}${master.title.isEmpty ? '' : ' · ${master.title}'}'),
-        const SizedBox(height: 10),
-        ...masterVisibleBases.map(
-          (e) => _buildProgressRow(
-            e.key,
-            e.value.current,
-            e.value.max,
-            _colorForBase(e.key),
-          ),
-        ),
-        if (master.abilities.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _buildSubLabel('能力等级'),
-          const SizedBox(height: 6),
-          ...master.abilities.entries.map((e) {
-            final bonus = widget.engine.inventoryService.getEquipmentBonus(master, e.key);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    e.key,
-                    style: const TextStyle(color: ConsolePalette.textBody, fontSize: 13),
-                  ),
-                  Text(
-                    bonus > 0 ? 'Lv.${e.value} (+$bonus)' : 'Lv.${e.value}',
-                    style: const TextStyle(
-                      color: ConsolePalette.textPrimary,
-                      fontFamily: 'monospace',
-                      fontSize: 13,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
-        ],
-        if (master.talents.isNotEmpty) ...[
+        _characterCard([
+          _buildSectionTitle(
+              '${master.name}${master.title.isEmpty ? '' : ' · ${master.title}'}'),
           const SizedBox(height: 10),
-          _buildSubLabel('特质'),
-          const SizedBox(height: 4),
-          Text(
-            master.talents.keys.join(' · '),
-            style: const TextStyle(color: ConsolePalette.violet, fontSize: 12.5),
+          ...masterVisibleBases.map(
+            (e) => _buildProgressRow(
+              e.key,
+              e.value.current,
+              e.value.max,
+              _colorForBase(e.key),
+            ),
           ),
-        ],
-
-        if (companions.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Divider(height: 1, color: ConsolePalette.border),
-          ),
-          _buildSectionTitle('当前互动目标'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: companions.map((npc) {
-              final selected = npc.id == state.targetId;
-              return OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: selected
-                      ? ConsolePalette.accent
-                      : ConsolePalette.textMuted,
-                  backgroundColor: selected
-                      ? ConsolePalette.panelElevated
-                      : Colors.transparent,
-                  side: BorderSide(
-                    color: selected
-                        ? ConsolePalette.accent
-                        : ConsolePalette.border,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-                onPressed: () => widget.engine.switchTarget(npc.id),
-                child: Text(npc.name, style: const TextStyle(fontSize: 12.5)),
-              );
-            }).toList(),
-          ),
-          if (target != null) ...[
+          if (master.abilities.isNotEmpty) ...[
             const SizedBox(height: 12),
-            if (target.title.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  '${target.title}${target.talents.isEmpty ? '' : ' · ${target.talents.keys.join(' / ')}'}',
-                  style: const TextStyle(
-                    color: ConsolePalette.textMuted,
-                    fontSize: 12,
-                  ),
+            _buildSubLabel('能力等级'),
+            const SizedBox(height: 6),
+            ...master.abilities.entries.map((e) {
+              final bonus = widget.engine.inventoryService
+                  .getEquipmentBonus(master, e.key);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        e.key,
+                        style: const TextStyle(
+                            color: ConsolePalette.textBody, fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      bonus > 0 ? 'Lv.${e.value} (+$bonus)' : 'Lv.${e.value}',
+                      style: const TextStyle(
+                        color: ConsolePalette.textPrimary,
+                        fontSize: 13,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ...targetVisibleBases.map(
-              (e) => _buildProgressRow(
-                e.key,
-                e.value.current,
-                e.value.max,
-                _colorForBase(e.key),
-              ),
+              );
+            }),
+          ],
+          if (master.talents.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _buildSubLabel('特质'),
+            const SizedBox(height: 4),
+            Text(
+              master.talents.keys.join(' · '),
+              style:
+                  const TextStyle(color: ConsolePalette.violet, fontSize: 12.5),
             ),
           ],
+        ]),
+        if (companions.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _characterCard([
+            _buildSectionTitle('当前互动目标'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: companions.map((npc) {
+                final selected = npc.id == state.targetId;
+                return OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: selected
+                        ? ConsolePalette.accent
+                        : ConsolePalette.textMuted,
+                    backgroundColor: selected
+                        ? ConsolePalette.accentSurface
+                        : Colors.transparent,
+                    side: BorderSide(
+                      color: selected
+                          ? ConsolePalette.accent
+                          : ConsolePalette.border,
+                    ),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  onPressed: () => widget.engine.switchTarget(npc.id),
+                  child: Text(npc.name, style: const TextStyle(fontSize: 12.5)),
+                );
+              }).toList(),
+            ),
+            if (target != null) ...[
+              const SizedBox(height: 12),
+              if (target.title.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '${target.title}${target.talents.isEmpty ? '' : ' · ${target.talents.keys.join(' / ')}'}',
+                    style: const TextStyle(
+                      color: ConsolePalette.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ...targetVisibleBases.map(
+                (e) => _buildProgressRow(
+                  e.key,
+                  e.value.current,
+                  e.value.max,
+                  _colorForBase(e.key),
+                ),
+              ),
+            ],
+          ]),
         ],
       ],
     );
   }
+
+  Widget _characterCard(List<Widget> children) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: ConsolePalette.panelElevated,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: ConsolePalette.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      );
 
   Widget _buildInventoryTab(GameState state) {
     final master = state.master;
     final itemIds = state.inventory.keys.toList();
 
     return ListView(
+      key: const PageStorageKey<String>('inventory-status'),
       padding: const EdgeInsets.all(16),
       children: [
         _buildSectionTitle('已穿戴装备'),
@@ -432,7 +472,6 @@ class _StatusSidebarState extends State<StatusSidebar> {
               ),
             );
           }),
-
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 14),
           child: Divider(height: 1, color: ConsolePalette.border),
@@ -483,14 +522,18 @@ class _StatusSidebarState extends State<StatusSidebar> {
                           child: OutlinedButton(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: ConsolePalette.accent,
-                              side: const BorderSide(color: ConsolePalette.border),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              side: const BorderSide(
+                                  color: ConsolePalette.border),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(5),
                               ),
                             ),
-                            onPressed: () => widget.engine.useItemFromUi(item.id),
-                            child: Text(actionLabel, style: const TextStyle(fontSize: 12)),
+                            onPressed: () =>
+                                widget.engine.useItemFromUi(item.id),
+                            child: Text(actionLabel,
+                                style: const TextStyle(fontSize: 12)),
                           ),
                         ),
                     ],
@@ -544,15 +587,18 @@ class _StatusSidebarState extends State<StatusSidebar> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                label,
-                style: const TextStyle(color: ConsolePalette.textBody, fontSize: 12.5),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                      color: ConsolePalette.textBody, fontSize: 12.5),
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '$current / $max',
                 style: const TextStyle(
                   color: ConsolePalette.textPrimary,
-                  fontFamily: 'monospace',
                   fontSize: 12,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
