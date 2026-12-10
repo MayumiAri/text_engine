@@ -261,14 +261,14 @@ class CommandButtonGroup extends StatelessEraNode {
   /// 区块标题（为空字符串时不输出标题行）。
   final String title;
 
-  /// 仅筛选特定分类的指令；为 `null` 时展示全部可用指令。
+  /// 仅筛选特定分类的指令；为 `null` 时展示全部可见指令。
   final String? category;
 
   /// 无可用指令时的提示文案。
   final String emptyText;
 
   const CommandButtonGroup({
-    this.title = '可执行行动：',
+    this.title = '当前行动',
     this.category,
     this.emptyText = '当前地点暂无可用行动，请尝试移动地点或休息。',
   });
@@ -276,27 +276,30 @@ class CommandButtonGroup extends StatelessEraNode {
   @override
   EraNode build(EraContext ctx) {
     final services = ctx as BuiltInSceneServices;
-    final availableCmds = services.registry.getAvailableCommands(
-      ctx,
-      category: category,
-    );
+    final buttons = <ActionButton>[];
+    for (final cmd in services.registry.commands) {
+      if (category != null && category != '全部' && cmd.category != category) {
+        continue;
+      }
+      final status = cmd.availability(ctx);
+      if (status == null) continue;
+      buttons.add(ActionButton(
+        commandId: cmd.id,
+        label: '[${cmd.id.toString().padLeft(3, '0')}] ${cmd.name}',
+        category: cmd.category,
+        enabled: status.isEmpty,
+        subtitle: status.isEmpty ? cmd.preview : status,
+        onPressed: (_) => ExecuteCommandNode(cmd.id),
+      ));
+    }
 
     return Sequence([
       if (title.isNotEmpty)
         Narrate(title, color: EngineColor.brightText, bold: true),
-      if (availableCmds.isEmpty)
+      if (buttons.isEmpty)
         Narrate(emptyText, color: EngineColor.muted)
       else
-        InlineRow([
-          for (final cmd in availableCmds)
-            ActionButton(
-              commandId: cmd.id,
-              label: '[${cmd.id.toString().padLeft(3, '0')}] ${cmd.name}',
-              category: cmd.category,
-              subtitle: cmd.description,
-              onPressed: (_) => ExecuteCommandNode(cmd.id),
-            ),
-        ]),
+        InlineRow(buttons),
     ]);
   }
 }
@@ -371,7 +374,8 @@ class SystemNavBar extends StatelessEraNode {
     if (buttons.isEmpty) return const EmptyNode();
 
     return Sequence([
-      if (title.isNotEmpty) Narrate(title, color: EngineColor.muted, bold: true),
+      if (title.isNotEmpty)
+        Narrate(title, color: EngineColor.muted, bold: true),
       InlineRow(buttons),
     ]);
   }
@@ -414,8 +418,11 @@ class CharacterStatusMeters extends StatelessEraNode {
       if (character.abilities.isNotEmpty)
         Narrate(
           '  能力：${character.abilities.entries.map((e) {
-            final bonus = services.inventoryService.getEquipmentBonus(character, e.key);
-            return bonus > 0 ? '${e.key} Lv.${e.value}(+$bonus)' : '${e.key} Lv.${e.value}';
+            final bonus =
+                services.inventoryService.getEquipmentBonus(character, e.key);
+            return bonus > 0
+                ? '${e.key} Lv.${e.value}(+$bonus)'
+                : '${e.key} Lv.${e.value}';
           }).join('  ·  ')}',
         ),
       if (character.talents.isNotEmpty)
@@ -445,7 +452,7 @@ class TitleScene extends EraScene {
     final services = ctx as BuiltInSceneServices;
     _hasAutoSave =
         (await services.saveManager.loadSlot(SaveManager.autoSaveSlotId)) !=
-        null;
+            null;
   }
 
   @override
@@ -562,7 +569,7 @@ class MainHubScene extends EraScene {
                 color: EngineColor.muted,
                 newLine: false,
               ),
-            const Narrate('同行目标: ', color: EngineColor.muted, newLine: false),
+            const Narrate('互动对象: ', color: EngineColor.muted, newLine: false),
             Narrate(
               target.name,
               color: EngineColor.accent,
@@ -659,8 +666,8 @@ class ShopScene extends EraScene {
   bool _sellMode = false;
 
   ShopScene(ShopDefinition shop)
-    : shopId = shop.id,
-      _fallbackShop = shop;
+      : shopId = shop.id,
+        _fallbackShop = shop;
 
   @override
   String get id => 'shop_$shopId';
@@ -720,7 +727,8 @@ class ShopScene extends EraScene {
                   color: EngineColor.emerald,
                   showInQuickBar: false,
                   onPressed: (c) {
-                    final fb = services.shopService.sell(shop, item.id, c.state);
+                    final fb =
+                        services.shopService.sell(shop, item.id, c.state);
                     return Sequence([
                       Notice(
                         fb.message,
@@ -928,7 +936,7 @@ class CharacterSheetScene extends EraScene {
     final companions = ctx.state.companions;
 
     return Sequence([
-      const Heading('角色档案与同行目标', color: EngineColor.violet),
+      const Heading('角色档案', color: EngineColor.violet),
       CharacterStatusMeters(ctx.master, roleTag: '主角'),
       const SpacerLine(),
       const RuleLine(title: '同伴列表'),
@@ -937,19 +945,12 @@ class CharacterSheetScene extends EraScene {
           npc,
           roleTag: ctx.targetIs(npc.id) ? '当前目标' : '同伴',
         ),
-        ActionButton(
-          label: ctx.targetIs(npc.id)
-              ? '已选为当前互动目标 (${npc.name})'
-              : '切换互动目标为 ${npc.name}',
-          category: '目标',
-          color: ctx.targetIs(npc.id) ? EngineColor.muted : EngineColor.accent,
-          enabled: !ctx.targetIs(npc.id),
-          onPressed: (_) => Sequence([
-            Mutate((tx) => tx.setTarget(npc.id)),
-            Notice('已将当前互动目标切换为 ${npc.name}。', tone: CalloutTone.info),
-            const Pause(prompt: '点击或按回车继续...'),
-          ]),
-        ),
+        if (ctx.isCharacterHere(npc.id) && !ctx.targetIs(npc.id))
+          ActionButton(
+            label: '切换互动目标为 ${npc.name}',
+            category: '目标',
+            onPressed: (_) => Mutate((tx) => tx.setTarget(npc.id)),
+          ),
         const SpacerLine(),
       ],
       ActionButton(

@@ -20,10 +20,43 @@
 | `Eval((ctx) => ...)` | **惰性求值节点**：在执行到此位置时才读取最新 `ctx` | `Eval((c) => switch (c.sp) { ... })` |
 | `CheckNode(...)` | 执行 `NdM + 能力 + 装备 + 特质` 检定并按结果分支 | `CheckNode(request: ..., builder: (c, res) => ...)` |
 | `Menu(...)` | 等待玩家从多个选项中选择分支 | `Menu(title: '你的决定', options: [...])` |
+| `ReadInput(request, onResult: ...)` | 读取文字或整数，可配置校验、默认值、超时与取消 | `ReadInput(InputRequest.text(prompt: '输入呼号'), onResult: ...)` |
 | `Pause(prompt)` | 等待玩家点击控制台或按回车继续 | `const Pause(prompt: '按回车继续...')` |
 | `RunStory(id)` | 拉起已注册的多节点剧情图（`EraStory`） | `const RunStory('story_first_market')` |
 | `JumpTo(nodeId)` | 在 `EraStory` 内部跳转至另一具名节点 | `const JumpTo('ending_good')` |
 | `PushScene` / `PopScene` / `ReplaceScene` | 操作场景栈 | `PushScene(HarborBoardScene())` |
+| `PresentScene<T>` / `ReturnSceneResult<T>` | 暂停父剧情，打开子场景并接收结果 | `PresentScene<String>(scene, onResult: ...)` |
+
+## 可复用的行动与输入
+
+可以用普通 Dart 函数返回节点，再把函数交给 `EraCommand.body`、放入 `Eval`，或从另一段剧情继续组合。入门模组的「试用营地信标」演示了以下写法。
+
+```dart
+EraNode readCallSign(EraContext ctx) => ReadInput(
+  InputRequest.text(
+    prompt: '输入三位电台呼号',
+    defaultValue: '007',
+    allowCancel: true,
+    validate: (value) =>
+        RegExp(r'^[0-9]{3}$').hasMatch(value) ? null : '呼号必须是三位数字。',
+  ),
+  onResult: (_, result) => switch (result.value) {
+    final callSign? => Say('守听员', '已收到呼号 $callSign。'),
+    null => const Narrate('你关掉了信标。'),
+  },
+);
+
+final command = EraCommand(
+  id: 3,
+  name: '试用营地信标',
+  cost: CommandCost.base('体力', 40),
+  body: readCallSign,
+);
+```
+
+`InputResponse.end` 区分提交、使用默认值、超时和主动取消。校验失败时仍等待同一次输入，超时后使用配置的默认值，未配置时结果为 `null`。行动成本用于可用条件、按钮提示和执行时扣除。它在指令正文开始前结算，所以正文里取消输入也会保留这笔消耗。
+
+`locationIds` 和 `visibleWhen` 决定行动何时出现。`available` 失败时，可以用 `disabledReason` 给灰色按钮提供原因。符合展示条件的行动付不起 `CommandCost` 时，引擎会显示所需资源。比如当面交谈可以用 `visibleWhen: (ctx) => ctx.isCharacterHere('npc_id')`，再用 `cost: CommandCost.base('气力', 60)` 声明成本。
 
 ---
 

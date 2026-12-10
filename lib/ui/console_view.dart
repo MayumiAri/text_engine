@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/era_node.dart';
+import '../core/input_request.dart';
+import '../core/node_runner.dart';
 import '../core/text_buffer.dart';
 import '../core/text_span.dart';
 import '../core/ui_config.dart';
@@ -43,6 +45,7 @@ class _ConsoleViewState extends State<ConsoleView>
   late final Animation<double> _sceneProgress;
   String? _sceneId;
   bool _disableMotion = false;
+  InputPrompt? _shownTypedInput;
 
   String _selectedCategory = '全部';
   bool? _quickActionsExpanded;
@@ -53,6 +56,7 @@ class _ConsoleViewState extends State<ConsoleView>
   void initState() {
     super.initState();
     _sceneId = widget.engine.currentScene?.id;
+    _shownTypedInput = widget.engine.activeInput;
     _sceneMotion = AnimationController(
       vsync: this,
       duration: FluentMotion.content,
@@ -81,6 +85,7 @@ class _ConsoleViewState extends State<ConsoleView>
       widget.engine.buffer.addListener(_onBufferChanged);
       widget.engine.addListener(_onEngineChanged);
       _sceneId = widget.engine.currentScene?.id;
+      _shownTypedInput = widget.engine.activeInput;
       _sceneMotion.value = 1;
       _lastAppliedScrollRevision = -1;
     }
@@ -116,6 +121,11 @@ class _ConsoleViewState extends State<ConsoleView>
 
   void _onEngineChanged() {
     if (!mounted) return;
+    final input = widget.engine.activeInput;
+    if (!identical(input, _shownTypedInput)) {
+      if (_shownTypedInput != null) _inputController.clear();
+      _shownTypedInput = input;
+    }
     final nextSceneId = widget.engine.currentScene?.id;
     if (nextSceneId != null && nextSceneId != _sceneId) {
       if (!_disableMotion) _sceneMotion.forward(from: 0);
@@ -181,23 +191,22 @@ class _ConsoleViewState extends State<ConsoleView>
     );
   }
 
-  void _submitInput(String raw) {
+  void _submitInput(String raw, InputPrompt? prompt) {
+    if (prompt != null) {
+      widget.engine.submitTypedInput(prompt, raw);
+      return;
+    }
+    if (widget.engine.activeInput != null) return;
     final trimmed = raw.trim();
     if (widget.engine.isWaitingAnyKey) {
       _inputController.clear();
       widget.engine.sendInput('__continue__');
-      if (!widget.isCompact) {
-        _inputFocusNode.requestFocus();
-      }
       return;
     }
     if (trimmed.isEmpty) return;
     _inputController.clear();
     final parsed = int.tryParse(trimmed);
     widget.engine.sendInput(parsed ?? trimmed);
-    if (!widget.isCompact) {
-      _inputFocusNode.requestFocus();
-    }
   }
 
   @override
@@ -207,15 +216,14 @@ class _ConsoleViewState extends State<ConsoleView>
     final quickActions = engine.isWaitingSceneInput
         ? engine.getCurrentQuickActions()
         : const <QuickActionItem>[];
-    final activeChoiceGroup = engine.isWaitingInput &&
-            !engine.isWaitingSceneInput &&
-            !engine.isWaitingAnyKey
-        ? lines.reversed
-            .expand((line) => line.reversed)
-            .whereType<ChoiceSpan>()
-            .firstOrNull
-            ?.group
-        : null;
+    final activeChoiceGroup =
+        engine.waitMode == InputWaitMode.choice && !engine.isWaitingSceneInput
+            ? lines.reversed
+                .expand((line) => line.reversed)
+                .whereType<ChoiceSpan>()
+                .firstOrNull
+                ?.group
+            : null;
     final categories = _extractCategories(quickActions);
     final activeCategory =
         categories.contains(_selectedCategory) ? _selectedCategory : '全部';
@@ -350,129 +358,263 @@ class _ConsoleViewState extends State<ConsoleView>
               ),
             ),
 
-          // 3. 分类快捷指令栏（底部拇指主交互区）
-          if (quickActions.isNotEmpty)
-            _buildQuickActionBar(categories, activeCategory, filteredActions),
-
-          // 4. 底部命令行输入行与移动端拇指快捷按钮
-          _buildBottomCommandBar(hasChoices: activeChoiceGroup != null),
+          _buildCommandDock(
+            prompt: engine.activeInput,
+            hasChoices: activeChoiceGroup != null,
+            quickActions: filteredActions,
+            categories: categories,
+            activeCategory: activeCategory,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildBottomCommandBar({required bool hasChoices}) {
+  Widget _buildCommandDock({
+    required InputPrompt? prompt,
+    required bool hasChoices,
+    required List<QuickActionItem> quickActions,
+    required List<String> categories,
+    required String activeCategory,
+  }) {
+    final engine = widget.engine;
     final compact = widget.isCompact;
-    final buttonHeight = compact ? 40.0 : 36.0;
+    final hasActions = quickActions.isNotEmpty;
+    final expanded = hasActions && (_quickActionsExpanded ?? compact);
+    final hint = prompt?.text ??
+        (engine.isWaitingAnyKey
+            ? '按 Enter 继续'
+            : hasChoices
+                ? '输入选项编号'
+                : '输入行动编号或指令');
+    final utilityStyle = TextButton.styleFrom(
+      foregroundColor: ConsolePalette.textBody,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(0, 40),
+    );
 
-    return Container(
+    return DecoratedBox(
       decoration: const BoxDecoration(
         color: ConsolePalette.panel,
-        border: Border(
-          top: BorderSide(color: ConsolePalette.border),
-        ),
+        border: Border(top: BorderSide(color: ConsolePalette.border)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : 16,
-            vertical: compact ? 8 : 8,
-          ),
-          child: Row(
+          padding:
+              EdgeInsets.fromLTRB(compact ? 10 : 16, 6, compact ? 10 : 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: TextField(
-                  controller: _inputController,
-                  focusNode: _inputFocusNode,
-                  style: const TextStyle(
-                    color: ConsolePalette.textPrimary,
-                    fontSize: 14,
+              if (expanded)
+                TweenAnimationBuilder<double>(
+                  duration:
+                      FluentMotion.durationOf(context, FluentMotion.content),
+                  curve: FluentMotion.enterCurve,
+                  tween: Tween(begin: 0, end: 1),
+                  builder: (context, progress, child) => Opacity(
+                    opacity: progress,
+                    child: child,
                   ),
-                  decoration: InputDecoration(
-                    hintText: compact
-                        ? (hasChoices ? '输入选项编号' : '输入编号或指令')
-                        : widget.engine.inputPrompt,
-                    hintStyle: const TextStyle(
-                      color: ConsolePalette.textMuted,
-                      fontSize: 13,
-                    ),
-                    filled: true,
-                    fillColor: ConsolePalette.canvas,
-                    border: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(6)),
-                      borderSide: BorderSide(color: ConsolePalette.border),
-                    ),
-                    enabledBorder: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(6)),
-                      borderSide: BorderSide(color: ConsolePalette.border),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(6)),
-                      borderSide:
-                          BorderSide(color: ConsolePalette.accent, width: 2),
-                    ),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                  ),
-                  onSubmitted: _submitInput,
+                  child: _buildQuickActions(
+                      categories, activeCategory, quickActions),
                 ),
-              ),
-              const SizedBox(width: 6),
-              if (compact && widget.onOpenStatusDrawer != null) ...[
-                SizedBox(
-                  height: buttonHeight,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: ConsolePalette.textBody,
-                      side: const BorderSide(color: ConsolePalette.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: Size(44, buttonHeight),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+              if (prompt != null) _buildInputTools(prompt),
+              Row(
+                children: [
+                  if (hasActions)
+                    IconButton(
+                      style: IconButton.styleFrom(
+                        foregroundColor: expanded
+                            ? ConsolePalette.accent
+                            : ConsolePalette.textMuted,
+                        backgroundColor: expanded
+                            ? ConsolePalette.accentSurface
+                            : Colors.transparent,
+                        minimumSize: Size(compact ? 36 : 40, 40),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      tooltip: expanded ? '收起快捷行动' : '展开快捷行动',
+                      onPressed: () =>
+                          setState(() => _quickActionsExpanded = !expanded),
+                      icon: Icon(
+                          expanded
+                              ? Icons.grid_view_rounded
+                              : Icons.grid_view_outlined,
+                          size: 19),
+                    ),
+                  if (hasActions) const SizedBox(width: 6),
+                  Expanded(
+                    key: const ValueKey('command-composer'),
+                    child: ListenableBuilder(
+                      listenable: _inputFocusNode,
+                      builder: (context, child) => DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: ConsolePalette.canvas,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: _inputFocusNode.hasFocus
+                                ? ConsolePalette.accent
+                                : ConsolePalette.border,
+                          ),
+                        ),
+                        child: child,
+                      ),
+                      child: Row(
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(left: 10),
+                            child: Icon(Icons.chevron_right_rounded,
+                                size: 18, color: ConsolePalette.accent),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _inputController,
+                              focusNode: _inputFocusNode,
+                              keyboardType: prompt?.kind == InputKind.integer
+                                  ? const TextInputType.numberWithOptions(
+                                      signed: true)
+                                  : TextInputType.text,
+                              textInputAction: TextInputAction.send,
+                              style: const TextStyle(
+                                color: ConsolePalette.textPrimary,
+                                fontSize: 14,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: hint,
+                                hintStyle: const TextStyle(
+                                  color: ConsolePalette.textMuted,
+                                  fontSize: 13,
+                                ),
+                                isDense: true,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding:
+                                    const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                              ),
+                              onEditingComplete: () {},
+                              onSubmitted: (raw) => _submitInput(raw, prompt),
+                            ),
+                          ),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _inputController,
+                            builder: (context, value, _) {
+                              final canSend = engine.isWaitingInput &&
+                                  (value.text.trim().isNotEmpty ||
+                                      engine.isWaitingAnyKey ||
+                                      prompt != null);
+                              return Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Tooltip(
+                                  message: 'Enter',
+                                  child: FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      foregroundColor: ConsolePalette.canvas,
+                                      backgroundColor: ConsolePalette.accent,
+                                      disabledForegroundColor:
+                                          ConsolePalette.textMuted,
+                                      disabledBackgroundColor:
+                                          ConsolePalette.panel,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                      minimumSize: const Size(34, 32),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                    ),
+                                    onPressed: canSend
+                                        ? () => _submitInput(
+                                            _inputController.text, prompt)
+                                        : null,
+                                    child: const Text('发送',
+                                        style: TextStyle(fontSize: 12)),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ),
-                    onPressed: widget.onOpenStatusDrawer,
-                    child: const Text('状态', style: TextStyle(fontSize: 12.5)),
                   ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              if (compact && widget.onOpenSaveDialog != null) ...[
-                SizedBox(
-                  height: buttonHeight,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: ConsolePalette.textBody,
-                      side: const BorderSide(color: ConsolePalette.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: Size(44, buttonHeight),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+                  if (compact && widget.onOpenStatusDrawer != null) ...[
+                    const SizedBox(width: 4),
+                    TextButton(
+                      style: utilityStyle,
+                      onPressed: widget.onOpenStatusDrawer,
+                      child: const Text('状态'),
                     ),
-                    onPressed: widget.onOpenSaveDialog,
-                    child: const Text('存档', style: TextStyle(fontSize: 12.5)),
-                  ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              SizedBox(
-                height: buttonHeight,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: compact ? 12 : 14),
-                    minimumSize: Size(44, buttonHeight),
-                  ),
-                  onPressed: () => _submitInput(_inputController.text),
-                  child: const Text('发送', style: TextStyle(fontSize: 13)),
-                ),
+                  ],
+                  if (compact && widget.onOpenLogDialog != null)
+                    TextButton(
+                      style: utilityStyle,
+                      onPressed: widget.onOpenLogDialog,
+                      child: const Text('回看'),
+                    ),
+                  if (compact && widget.onOpenSaveDialog != null)
+                    TextButton(
+                      style: utilityStyle,
+                      onPressed: widget.onOpenSaveDialog,
+                      child: const Text('存档'),
+                    ),
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildInputTools(InputPrompt prompt) {
+    final timeout = prompt.timeout;
+    final fallback = prompt.defaultLabel;
+    if (timeout == null && fallback == null && !prompt.allowCancel) {
+      return const SizedBox.shrink();
+    }
+    return ColoredBox(
+      color: ConsolePalette.panel,
+      child: Column(
+        children: [
+          if (timeout != null)
+            TweenAnimationBuilder<double>(
+              key: ObjectKey(prompt),
+              duration: timeout,
+              tween: Tween(begin: 1, end: 0),
+              builder: (context, progress, child) => LinearProgressIndicator(
+                value: progress,
+                minHeight: 3,
+                semanticsLabel: '输入剩余时间',
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 10, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    [
+                      if (timeout != null)
+                        '限时 ${timeout.inMilliseconds / 1000} 秒',
+                      if (fallback != null) '直接回车使用默认值：$fallback',
+                    ].join(' · '),
+                    style: const TextStyle(
+                        fontSize: 12, color: ConsolePalette.textMuted),
+                  ),
+                ),
+                if (prompt.allowCancel)
+                  TextButton(
+                    onPressed: () => widget.engine.cancelTypedInput(prompt),
+                    child: const Text('取消输入'),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -485,90 +627,57 @@ class _ConsoleViewState extends State<ConsoleView>
     return set.toList();
   }
 
-  Widget _buildQuickActionBar(
+  Widget _buildQuickActions(
     List<String> categories,
     String activeCategory,
     List<QuickActionItem> filteredActions,
   ) {
-    final compact = widget.isCompact;
-    final expanded = _quickActionsExpanded ?? compact;
-
-    return Container(
-      width: double.infinity,
-      color: ConsolePalette.panel,
-      padding: EdgeInsets.fromLTRB(compact ? 10 : 16, 4, compact ? 10 : 16, 4),
+    return Align(
+      alignment: Alignment.centerLeft,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              if (expanded)
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      spacing: 4,
-                      children: [
-                        for (final category in categories)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: category == activeCategory
-                                  ? ConsolePalette.accent
-                                  : ConsolePalette.textMuted,
-                              backgroundColor: category == activeCategory
-                                  ? ConsolePalette.accentSurface
-                                  : null,
-                              minimumSize: const Size(0, 34),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                            ),
-                            onPressed: () =>
-                                setState(() => _selectedCategory = category),
-                            child: Text(category,
-                                style: const TextStyle(fontSize: 12)),
-                          ),
-                      ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: 4,
+              children: [
+                for (final category in categories)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: category == activeCategory
+                          ? ConsolePalette.accent
+                          : ConsolePalette.textMuted,
+                      backgroundColor: category == activeCategory
+                          ? ConsolePalette.accentSurface
+                          : null,
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
+                    onPressed: () =>
+                        setState(() => _selectedCategory = category),
+                    child: Text(category, style: const TextStyle(fontSize: 12)),
                   ),
-                )
-              else
-                const Spacer(),
-              if (compact && widget.onOpenLogDialog != null)
-                TextButton(
-                  onPressed: widget.onOpenLogDialog,
-                  child: const Text('回看'),
-                ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                onPressed: () =>
-                    setState(() => _quickActionsExpanded = !expanded),
-                icon: Icon(expanded ? Icons.expand_more : Icons.expand_less,
-                    size: 16),
-                label: Text(expanded ? '收起' : '快捷操作'),
-              ),
-            ],
+              ],
+            ),
           ),
-          if (expanded)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 144),
-                child: SingleChildScrollView(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final action in filteredActions)
-                        _quickActionButton(action),
-                    ],
-                  ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 102),
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final action in filteredActions)
+                      _quickActionButton(action),
+                  ],
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
@@ -578,6 +687,8 @@ class _ConsoleViewState extends State<ConsoleView>
     final button = OutlinedButton(
       style: OutlinedButton.styleFrom(
         foregroundColor: ConsolePalette.textPrimary,
+        disabledForegroundColor: ConsolePalette.textMuted,
+        disabledBackgroundColor: ConsolePalette.canvas,
         backgroundColor: action.isPrimary
             ? ConsolePalette.accentSurface
             : ConsolePalette.panelElevated,
@@ -588,10 +699,17 @@ class _ConsoleViewState extends State<ConsoleView>
       onPressed: action.enabled
           ? () => widget.engine.sendInput(action.inputValue)
           : null,
-      child: Text(
-        action.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!action.enabled) ...[
+            const Icon(Icons.lock_outline_rounded, size: 13),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+              child: Text(action.label,
+                  maxLines: 1, overflow: TextOverflow.ellipsis)),
+        ],
       ),
     );
     final subtitle = action.subtitle;
@@ -663,7 +781,12 @@ class _ConsoleViewState extends State<ConsoleView>
     }
 
     if (span is ButtonSpan) {
-      final enabled = span.enabled && activeChoiceGroup == null;
+      final value = span.value;
+      final enabled = span.enabled &&
+          activeChoiceGroup == null &&
+          widget.engine.activeInput == null &&
+          (value is! SceneActionInput ||
+              widget.engine.canSubmitSceneAction(value));
       final fg = enabled
           ? ConsolePalette.fromEngineColor(
               span.style?.color,
@@ -692,16 +815,27 @@ class _ConsoleViewState extends State<ConsoleView>
             ),
             borderRadius: BorderRadius.circular(5),
           ),
-          child: Text(
-            span.text,
-            style: defaultStyle.copyWith(
-              color: fg,
-              fontSize: 14,
-              fontWeight: (span.style?.bold ?? false)
-                  ? FontWeight.w600
-                  : FontWeight.w500,
-              height: 1.35,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!span.enabled && span.tooltip?.isNotEmpty == true) ...[
+                Icon(Icons.lock_outline_rounded, color: fg, size: 13),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  span.text,
+                  style: defaultStyle.copyWith(
+                    color: fg,
+                    fontSize: 14,
+                    fontWeight: (span.style?.bold ?? false)
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );

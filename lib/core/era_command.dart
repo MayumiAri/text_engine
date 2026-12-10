@@ -1,5 +1,27 @@
 import 'era_node.dart';
 
+/// 可选的行动成本，可供界面预览和引擎结算复用。
+class CommandCost {
+  final String label;
+  final EraCondition canPay;
+  final void Function(StateTx tx) pay;
+
+  const CommandCost({
+    required this.label,
+    required this.canPay,
+    required this.pay,
+  });
+
+  factory CommandCost.base(String key, int amount, {String? actor}) {
+    if (amount <= 0) throw ArgumentError.value(amount, 'amount', '必须大于零');
+    return CommandCost(
+      label: '$key $amount',
+      canPay: (ctx) => ctx.base(key, actor: actor) >= amount,
+      pay: (tx) => tx.base(key, -amount, actor: actor),
+    );
+  }
+}
+
 /// 声明式游戏指令（对应传统 ERA 的 `COM`），使用原生 Dart 条件函数与 [EraNode] 树定义。
 ///
 /// 通过 `engine.registry.registerCommand(...)` 注册后，会被 [CommandButtonGroup] 自动按
@@ -38,8 +60,15 @@ class EraCommand {
   /// 允许执行此指令的地点 ID 白名单；为空列表表示全地点可用。
   final List<String> locationIds;
 
-  /// 动态可用性谓词；返回 `false` 时指令将在当前状态下隐藏。
+  /// 地点之外的展示条件，例如剧情解锁或互动对象是否在场。
+  final EraCondition? visibleWhen;
+
+  /// 执行条件。失败时可通过 [disabledReason] 保留灰色选项。
   final EraCondition? available;
+
+  /// 执行条件失败时向玩家说明原因。返回空字符串或 null 时隐藏指令。
+  final String? Function(EraContext ctx)? disabledReason;
+  final CommandCost? cost;
 
   /// 执行指令时构建的声明式节点树（在触发时实时求值）。
   final EraNodeBuilder body;
@@ -52,16 +81,35 @@ class EraCommand {
     this.description = '',
     this.priority = 100,
     this.locationIds = const <String>[],
+    this.visibleWhen,
     this.available,
+    this.disabledReason,
+    this.cost,
   });
 
-  /// 判断当前上下文 [ctx] 下该指令是否满足地点与条件限制。
-  bool isAvailable(EraContext ctx) {
-    if (locationIds.isNotEmpty && !locationIds.contains(ctx.locationId)) {
-      return false;
+  String get preview => [
+        if (description.isNotEmpty) description,
+        if (cost != null) '消耗 ${cost!.label}',
+      ].join(' · ');
+
+  /// null 表示隐藏，空字符串表示可执行，其他值是暂不可用的原因。
+  String? availability(EraContext ctx) {
+    if ((locationIds.isNotEmpty && !locationIds.contains(ctx.locationId)) ||
+        visibleWhen?.call(ctx) == false) {
+      return null;
     }
-    return available?.call(ctx) ?? true;
+    if (available?.call(ctx) == false) {
+      final reason = disabledReason?.call(ctx)?.trim();
+      return reason == null || reason.isEmpty ? null : reason;
+    }
+    final commandCost = cost;
+    if (commandCost != null && !commandCost.canPay(ctx)) {
+      return '需要 ${commandCost.label}';
+    }
+    return '';
   }
+
+  bool isAvailable(EraContext ctx) => availability(ctx) == '';
 }
 
 /// 声明式多节点剧情图：通过具名节点字典配合 [JumpTo] 组织复杂分支与多阶段事件。

@@ -26,6 +26,12 @@ class ScrollDirective {
   });
 }
 
+class TextBufferSnapshot {
+  final List<List<EngineSpan>> _lines;
+
+  const TextBufferSnapshot._(this._lines);
+}
+
 /// 文本缓冲区，管理控制台的所有输出行。
 /// 支持最大行数裁剪、批量更新抑制频繁刷新、清行、语义阅读锚点与丰富 ERA 输出指令。
 class TextBuffer with EngineObservable {
@@ -42,7 +48,22 @@ class TextBuffer with EngineObservable {
 
   int get lineCount => _lines.length;
 
-  List<List<EngineSpan>> get lines => List<List<EngineSpan>>.unmodifiable(_lines);
+  List<List<EngineSpan>> get lines =>
+      List<List<EngineSpan>>.unmodifiable(_lines);
+
+  TextBufferSnapshot capture() =>
+      TextBufferSnapshot._(_lines.map(List<EngineSpan>.of).toList());
+
+  void restore(TextBufferSnapshot snapshot, {bool reanchor = true}) {
+    _lines
+      ..clear()
+      ..addAll(snapshot._lines.map(List<EngineSpan>.of));
+    if (reanchor) {
+      markAnchor();
+    } else {
+      _markDirty();
+    }
+  }
 
   /// 当前有效的语义滚动锚点指令（供 `ConsoleView` 精确对齐视口）。
   ScrollDirective get scrollDirective => ScrollDirective(

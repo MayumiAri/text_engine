@@ -3,10 +3,12 @@ import 'dart:async';
 import 'calendar_system.dart';
 import 'check_system.dart';
 import 'game_state.dart';
+import 'input_request.dart';
 import 'text_span.dart';
 
 /// 声明式构建函数与条件谓词类型签名（原生 Dart 闭包 + switch 表达式）
 typedef EraNodeBuilder = EraNode Function(EraContext ctx);
+typedef CharacterLocationResolver = String? Function(EraContext ctx);
 typedef EraCondition = bool Function(EraContext ctx);
 typedef EraActionHandler = FutureOr<EraNode?> Function(EraContext ctx);
 
@@ -43,6 +45,20 @@ abstract class EraContext {
   int get money => state.money;
   int get turnCount => state.turnCount;
   String get locationId => state.currentLocationId;
+
+  /// 角色的有效位置。null 表示随行或可在任何地点互动。
+  String? characterLocation(String characterId) =>
+      state.characters[characterId]?.locationId;
+
+  bool isCharacterHere(String characterId) {
+    if (!state.characters.containsKey(characterId)) return false;
+    if (characterId == state.masterId) return true;
+    final place = characterLocation(characterId);
+    return place == null || place == locationId;
+  }
+
+  List<Character> get charactersHere =>
+      state.companions.where((actor) => isCharacterHere(actor.id)).toList();
 
   /// 当前完整历法与时钟快照（包含年/月/日/星期/季节/时钟/今日节日/日程倒计时）。
   CalendarSnapshot get calendar;
@@ -505,6 +521,17 @@ class Menu extends EraNode {
   });
 }
 
+/// 暂停节点树，读取玩家输入，然后根据结果构建后续节点。
+class ReadInput<T extends Object> extends EraNode {
+  final InputRequest<T> request;
+  final EraNode Function(EraContext ctx, InputResponse<T> result) onResult;
+
+  const ReadInput(this.request, {required this.onResult});
+
+  Future<EraNode> resolve(EraContext ctx, InputReader read) async =>
+      onResult(ctx, await read(request));
+}
+
 /// 暂停等待点击或按回车继续
 class Pause extends EraNode {
   final String prompt;
@@ -571,6 +598,23 @@ class PushScene extends EraNode {
   final EraScene scene;
 
   const PushScene(this.scene);
+}
+
+/// 暂停当前剧情，等待子场景返回结果后继续。
+class PresentScene<T extends Object> extends EraNode {
+  final EraScene scene;
+  final EraNode Function(EraContext ctx, T? result) onResult;
+
+  const PresentScene(this.scene, {required this.onResult});
+
+  EraNode resume(EraContext ctx, Object? result) => onResult(ctx, result as T?);
+}
+
+/// 结束当前子场景。null 表示玩家主动取消。
+class ReturnSceneResult<T extends Object> extends EraNode {
+  final T? result;
+
+  const ReturnSceneResult(this.result);
 }
 
 class PopScene extends EraNode {

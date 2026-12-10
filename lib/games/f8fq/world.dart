@@ -1,4 +1,5 @@
 import '../../core/era_core.dart';
+import 'ligan.dart';
 
 /// 注册《飞爸坟前》7 大互联地点与 4 位核心角色
 /// 地图采用「公交车上」中心放射型交通网：
@@ -122,26 +123,7 @@ void registerFeibaWorld(EngineRegistry reg) {
     ),
   );
 
-  // 同伴 1：李赣（李老八）
-  reg.registerCharacter(
-    Character(
-      id: 'ligan',
-      name: '李赣',
-      callName: '李老八',
-      title: '6324 创始人 · 电竞李伯清',
-      description: '四川新津人，抽象工作室灵魂人物。擅长散打评书与 24 小时查房整活，口头禅「嗨呀，真的抽象」，但接电话时偶有大祸风险。',
-      bases: <String, CharacterBase>{
-        '好感度': CharacterBase(current: 30, max: 200),
-      },
-      abilities: <String, int>{
-        '散打评书': 5,
-        '查房': 4,
-      },
-      talents: <String, dynamic>{
-        '嗨呀真的抽象': true,
-      },
-    ),
-  );
+  registerLigan(reg);
 
   // 同伴 2：孙笑川（带带大师兄）
   reg.registerCharacter(

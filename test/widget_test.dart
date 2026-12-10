@@ -131,6 +131,51 @@ void main() {
   });
 
   testWidgets(
+      'the Windows command field keeps keyboard focus across actions and targets',
+      (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const EraGameApp(initialGame: feiBaFenQianGame),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('开始新旅程').first);
+    await tester.pumpAndSettle();
+
+    final input = find.byType(TextField);
+    final focus = tester.widget<TextField>(input).focusNode!;
+    await tester.tap(input);
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+
+    final feima = find.widgetWithText(ChoiceChip, '飞马');
+    expect(find.widgetWithText(ChoiceChip, '李赣'), findsNothing);
+    await tester.tap(feima);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(feima).selected, isTrue);
+    expect(find.textContaining('带好白粥和迎宾酒'), findsOneWidget);
+    expect(focus.hasFocus, isTrue);
+
+    await tester.tap(find.byTooltip('展开快捷行动'));
+    await tester.pumpAndSettle();
+    final rest = find.widgetWithText(OutlinedButton, '[002] 休整歇息');
+    await tester.tap(rest);
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+
+    tester.testTextInput.enterText('901');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    expect(find.textContaining('公交车上'), findsWidgets);
+  });
+
+  testWidgets(
       'Story choices replace the action dock and disable after selection',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 820);
@@ -150,6 +195,7 @@ void main() {
 
     Future<void> enterCommand(String command) async {
       await tester.enterText(find.byType(TextField), command);
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
     }
@@ -199,6 +245,54 @@ void main() {
     expect(find.text('全部'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (name, size) in [
+    ('desktop', const Size(1440, 920)),
+    ('mobile', const Size(390, 820)),
+  ]) {
+    testWidgets('Li Gan trial works through the $name game UI', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const EraGameApp(initialGame: feiBaFenQianGame));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('开始新旅程').first);
+      await tester.pumpAndSettle();
+
+      Future<void> input(String text) async {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tapOption(String text) async {
+        final option = find.text(text).first;
+        await tester.ensureVisible(option);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+      }
+
+      await input('901');
+      await input('公交车上');
+      await input('901');
+      await input('成都 6324 工作室');
+      await input('0');
+      expect(find.textContaining('你在这里碰见了李赣'), findsOneWidget);
+      await input('12');
+      await tapOption('跟李赣试播三轮');
+      expect(find.text('三轮直播控场'), findsWidgets);
+      await tapOption('[1] 正面回应');
+      expect(find.textContaining('第 2/3 轮'), findsWidgets);
+      await input('2');
+      await tapOption('[3] 请李赣救场');
+
+      expect(find.textContaining('我帮你盯着弹幕'), findsOneWidget);
+      expect(find.textContaining('这三轮接得稳'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
       'Mobile narrow viewport (375x812) renders without overflow and opens swipe status drawer from bottom dock',

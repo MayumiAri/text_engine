@@ -166,6 +166,8 @@ class _GameShellState extends State<GameShell> {
                     child: StatusSidebar(
                       engine: widget.engine,
                       width: drawerWidth,
+                      onTargetSelected: () =>
+                          _scaffoldKey.currentState?.closeEndDrawer(),
                     ),
                   ),
                 ),
@@ -223,28 +225,30 @@ class _GameShellState extends State<GameShell> {
                   padding: isWide
                       ? const EdgeInsets.fromLTRB(16, 12, 16, 16)
                       : EdgeInsets.zero,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _workspacePane(
-                          framed: isWide,
-                          child: ConsoleView(
-                            engine: widget.engine,
-                            isCompact: isCompact,
-                            onOpenStatusDrawer:
-                                !isWide ? _openStatusDrawer : null,
-                            onOpenSaveDialog: isCompact && ui.enableSave
-                                ? _openSaveDialog
-                                : null,
-                            onOpenLogDialog: isCompact && ui.enableLog
-                                ? _openLogDialog
-                                : null,
+                  child: TextFieldTapRegion(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _workspacePane(
+                            framed: isWide,
+                            child: ConsoleView(
+                              engine: widget.engine,
+                              isCompact: isCompact,
+                              onOpenStatusDrawer:
+                                  !isWide ? _openStatusDrawer : null,
+                              onOpenSaveDialog: isCompact && ui.enableSave
+                                  ? _openSaveDialog
+                                  : null,
+                              onOpenLogDialog: isCompact && ui.enableLog
+                                  ? _openLogDialog
+                                  : null,
+                            ),
                           ),
                         ),
-                      ),
-                      if (isWide) _buildDesktopSidebar(sidebarWidth),
-                    ],
+                        if (isWide) _buildDesktopSidebar(sidebarWidth),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -257,11 +261,6 @@ class _GameShellState extends State<GameShell> {
     // 全局快捷键：L 唤起剧情回看（输入法/文本框聚焦时放行），开发期支持 F5 热刷新 / F6 断点重放
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyL): () {
-          if (!_isTextInputFocused()) {
-            _openLogDialog();
-          }
-        },
         if (kDebugMode) ...{
           const SingleActivator(LogicalKeyboardKey.f5): _handleManualHotReload,
           const SingleActivator(LogicalKeyboardKey.f6): () =>
@@ -270,6 +269,20 @@ class _GameShellState extends State<GameShell> {
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: (_, event) {
+          final keyboard = HardwareKeyboard.instance;
+          if (event is! KeyDownEvent ||
+              event.logicalKey != LogicalKeyboardKey.keyL ||
+              _isTextInputFocused() ||
+              keyboard.isControlPressed ||
+              keyboard.isAltPressed ||
+              keyboard.isMetaPressed ||
+              !widget.engine.registry.uiConfig.enableLog) {
+            return KeyEventResult.ignored;
+          }
+          _openLogDialog();
+          return KeyEventResult.handled;
+        },
         child: DecoratedBox(
           decoration:
               const BoxDecoration(gradient: ConsolePalette.workspaceBackdrop),

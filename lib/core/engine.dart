@@ -8,6 +8,7 @@ import 'era_command.dart';
 import 'era_node.dart';
 import 'event_system.dart';
 import 'game_state.dart';
+import 'input_request.dart';
 import 'item_system.dart';
 import 'node_runner.dart';
 import 'observable.dart';
@@ -23,6 +24,7 @@ enum InputWaitMode {
   none,
   choice,
   anyKey,
+  value,
 }
 
 /// 热重放内存断点的行动类型
@@ -81,6 +83,28 @@ class _SessionCancelledException implements Exception {
   const _SessionCancelledException();
 }
 
+class _PresentedScene {
+  final int generation;
+  final int parentDepth;
+
+  const _PresentedScene(this.generation, this.parentDepth);
+}
+
+class _PresentedSceneReturn implements Exception {
+  final Object? result;
+
+  const _PresentedSceneReturn(this.result);
+}
+
+class _TypedInput {
+  final InputPrompt prompt;
+  final bool Function(String raw) submit;
+  final void Function() cancel;
+  final Timer? timer;
+
+  const _TypedInput(this.prompt, this.submit, this.cancel, this.timer);
+}
+
 /// 声明式游戏模组基类（强类型注入 EraEngine，拥有完整 IDE 自动补全）
 abstract class EraModule {
   String get id;
@@ -130,11 +154,15 @@ class EraEngine extends EraContext
   VoidCallback? onRequestOpenLogDialog;
 
   SceneRenderSnapshot _activeSnapshot = const SceneRenderSnapshot();
+  EraScene? _renderedScene;
+  TextBufferSnapshot? _scenePrefix;
+  final List<_PresentedScene> _presentedScenes = [];
   Completer<dynamic>? _inputCompleter;
+  _TypedInput? _typedInput;
   InputWaitMode _waitMode = InputWaitMode.none;
   bool _isWaitingSceneInput = false;
-  bool _isExecutingCommand = false;
-  bool _suppressCheckpointCapture = false;
+  int? _commandGeneration;
+  int? _replayGeneration;
   String _inputPrompt = '输入指令编号或点击上方按钮...';
   int _sessionGeneration = 0;
   bool _isRunning = false;
@@ -147,11 +175,18 @@ class EraEngine extends EraContext
   InputWaitMode get waitMode => _waitMode;
   bool get isWaitingInput =>
       _inputCompleter != null && !_inputCompleter!.isCompleted;
-  bool get isWaitingAnyKey => isWaitingInput && _waitMode == InputWaitMode.anyKey;
+  bool get isWaitingAnyKey =>
+      isWaitingInput && _waitMode == InputWaitMode.anyKey;
   bool get isWaitingSceneInput => isWaitingInput && _isWaitingSceneInput;
   String get inputPrompt => _inputPrompt;
+  InputPrompt? get activeInput => _typedInput?.prompt;
   bool get isRunning => _isRunning;
   EraScene? get currentScene => scenes.current;
+  _PresentedScene? get _currentPresentation {
+    if (_presentedScenes.isEmpty) return null;
+    final frame = _presentedScenes.last;
+    return frame.generation == _sessionGeneration ? frame : null;
+  }
 
   int get hotReloadCount => _hotReloadCount;
   HotReloadReport? get lastHotReloadReport => _lastHotReloadReport;
@@ -174,15 +209,15 @@ class EraEngine extends EraContext
     EngineRegistry? registry,
     SaveStorage? saveStorage,
     Random? rng,
-  }) : buffer = buffer ?? TextBuffer(),
-       state = state ?? GameState(),
-       registry = registry ?? EngineRegistry(),
-       scenes = SceneManager(),
-       eventBus = EngineEventBus(),
-       checks = CheckSystem(rng: rng),
-       runner = const EraNodeRunner(),
-       eventDispatcher = EventDispatcher(rng: rng),
-       saveManager = SaveManager(storage: saveStorage) {
+  })  : buffer = buffer ?? TextBuffer(),
+        state = state ?? GameState(),
+        registry = registry ?? EngineRegistry(),
+        scenes = SceneManager(),
+        eventBus = EngineEventBus(),
+        checks = CheckSystem(rng: rng),
+        runner = const EraNodeRunner(),
+        eventDispatcher = EventDispatcher(rng: rng),
+        saveManager = SaveManager(storage: saveStorage) {
     inventoryService = InventoryService(
       itemRegistryProvider: () => this.registry.items,
     );
@@ -222,6 +257,11 @@ class EraEngine extends EraContext
 
   @override
   String get locationName => locationNameOf(state.currentLocationId);
+
+  @override
+  String? characterLocation(String characterId) =>
+      registry.getCharacterLocation(characterId)?.call(this) ??
+      super.characterLocation(characterId);
 
   @override
   String get locationDescription =>
@@ -327,9 +367,9 @@ class EraEngine extends EraContext
 
     final sync = _syncLiveStateFromTemplates();
     final shouldAutoReplay = autoReplay ?? _autoReplayOnHotReload;
-    final isMidActionInput = !_isWaitingSceneInput && isWaitingInput;
-    final canReplayNow =
-        _lastActionCheckpoint != null &&
+    final isMidActionInput = isWaitingInput &&
+        (!_isWaitingSceneInput || _currentPresentation != null);
+    final canReplayNow = _lastActionCheckpoint != null &&
         state.characters.isNotEmpty &&
         !wasOnTitle;
 
@@ -350,8 +390,8 @@ class EraEngine extends EraContext
           scenes.replaceTopSync(nextTitle);
         }
       }
-      buffer.clear();
-      _activeSnapshot = runner.renderScene(scenes.current!, this);
+      if (!identical(prevScene, scenes.current)) buffer.clear();
+      _renderActiveScene(scenes.current!, refresh: true);
     } else {
       mode = HotReloadMode.definitionsOnly;
     }
@@ -396,7 +436,8 @@ class EraEngine extends EraContext
     bool locationFallbackApplied = false;
 
     if (registry.initialState.timeSlotNames.isNotEmpty) {
-      state.timeSlotNames = List<String>.from(registry.initialState.timeSlotNames);
+      state.timeSlotNames =
+          List<String>.from(registry.initialState.timeSlotNames);
     }
 
     final templates = registry.characterTemplates;
@@ -413,7 +454,6 @@ class EraEngine extends EraContext
         existing.callName = tpl.callName;
         existing.title = tpl.title;
         existing.description = tpl.description;
-        existing.locationId = tpl.locationId;
 
         for (final baseEntry in tpl.bases.entries) {
           final currentBase = existing.bases[baseEntry.key];
@@ -434,7 +474,8 @@ class EraEngine extends EraContext
         }
 
         for (final talentEntry in tpl.talents.entries) {
-          existing.talents.putIfAbsent(talentEntry.key, () => talentEntry.value);
+          existing.talents
+              .putIfAbsent(talentEntry.key, () => talentEntry.value);
         }
 
         syncedCharacters++;
@@ -457,8 +498,7 @@ class EraEngine extends EraContext
           state.characters.containsKey(configuredTargetId)) {
         state.targetId = configuredTargetId;
       } else {
-        state.targetId =
-            state.companions.isNotEmpty ? state.companions.first.id : null;
+        state.targetId = null;
       }
     }
 
@@ -473,6 +513,7 @@ class EraEngine extends EraContext
       locationFallbackApplied = true;
     }
 
+    _syncNearbyTarget();
     return _TemplateSyncStats(
       syncedCharacters: syncedCharacters,
       addedCharacters: addedCharacters,
@@ -481,17 +522,46 @@ class EraEngine extends EraContext
   }
 
   /// 获取当前场景的底部快捷栏按钮（直接由最近一次 EraScene 渲染自动收集）
-  List<QuickActionItem> getCurrentQuickActions() => _activeSnapshot.quickActions;
+  List<QuickActionItem> getCurrentQuickActions() =>
+      _activeSnapshot.quickActions;
 
   /// 立即重绘当前活跃场景（供数值速调面板或状态变更后同步刷新控制台进度条与可用按钮）
   void refreshCurrentScene() {
     final activeScene = scenes.current;
     if (_isWaitingSceneInput && activeScene != null) {
-      buffer.clear();
-      _activeSnapshot = runner.renderScene(activeScene, this);
+      _syncNearbyTarget();
+      _renderActiveScene(activeScene, refresh: true);
     }
     state.touch();
     notifyListeners();
+  }
+
+  void _renderActiveScene(
+    EraScene scene, {
+    bool refresh = false,
+    bool reveal = false,
+  }) {
+    buffer.batch(() {
+      final prefix = _scenePrefix;
+      if (refresh && identical(scene, _renderedScene) && prefix != null) {
+        buffer.restore(prefix, reanchor: false);
+      } else {
+        _scenePrefix = scene.clearBeforeRender ? null : buffer.capture();
+      }
+      if (reveal && !scene.clearBeforeRender) buffer.markAnchor();
+      _renderedScene = scene;
+      _activeSnapshot = runner.renderScene(scene, this);
+    });
+  }
+
+  void _syncNearbyTarget() {
+    final current = state.targetId;
+    if (current != null &&
+        current != state.masterId &&
+        isCharacterHere(current)) {
+      return;
+    }
+    state.targetId = charactersHere.firstOrNull?.id;
   }
 
   // ===========================================================================
@@ -600,6 +670,7 @@ class EraEngine extends EraContext
             tone: CalloutTone.info,
           );
           state.setLocation(locationId);
+          _syncNearbyTarget();
           await _emitLifecycle(
             EngineLifecycleEvent.onLocationChanged,
             metadata: <String, dynamic>{'from': 'debug', 'to': locationId},
@@ -706,9 +777,7 @@ class EraEngine extends EraContext
       mod.onInitNewGame(state);
     }
 
-    if (state.targetId == null && state.companions.isNotEmpty) {
-      state.targetId = state.companions.first.id;
-    }
+    _syncNearbyTarget();
     state.touch();
   }
 
@@ -716,7 +785,7 @@ class EraEngine extends EraContext
     return _runLoop(
       generation,
       initialTask: () async {
-        _suppressCheckpointCapture = true;
+        _replayGeneration = generation;
         try {
           if (cp.kind == ActionCheckpointKind.command) {
             final cmdId = int.tryParse(cp.targetId);
@@ -743,7 +812,7 @@ class EraEngine extends EraContext
             }
           }
         } finally {
-          _suppressCheckpointCapture = false;
+          if (_replayGeneration == generation) _replayGeneration = null;
         }
       },
     );
@@ -763,37 +832,7 @@ class EraEngine extends EraContext
       }
 
       while (_sessionGeneration == generation && !scenes.isEmpty) {
-        final activeScene = scenes.current!;
-        _activeSnapshot = runner.renderScene(activeScene, this);
-        notifyListeners();
-
-        final dynamic input;
-        try {
-          input = await _waitForInput(
-            prompt: '输入指令编号或点击按钮...',
-            sceneInput: true,
-          );
-        } finally {
-          if (_sessionGeneration == generation) _isWaitingSceneInput = false;
-        }
-        if (_sessionGeneration != generation) break;
-
-        final matched = _activeSnapshot.matchInput(input);
-        if (matched == null) {
-          buffer.printL('未识别的输入「$input」，请输入有效编号或点击按钮。', EngineColor.muted);
-          continue;
-        }
-        if (!matched.button.enabled) {
-          buffer.printL('当前条件下无法执行「${matched.button.label}」。', EngineColor.crimson);
-          continue;
-        }
-
-        final resultNode = await matched.button.onPressed(this);
-        if (_sessionGeneration != generation) break;
-
-        if (resultNode != null && resultNode is! EmptyNode) {
-          await runner.runNode(resultNode, this);
-        }
+        await _runSceneAction(generation);
       }
     } on _SessionCancelledException {
       // 会话被安全终止（重启、读档或热重放），静默退出旧循环
@@ -806,13 +845,70 @@ class EraEngine extends EraContext
     }
   }
 
-  void _cancelPendingInput() {
-    if (_inputCompleter != null && !_inputCompleter!.isCompleted) {
-      _inputCompleter!.completeError(const _SessionCancelledException());
+  Future<void> _runSceneAction(int generation) async {
+    _ensureSession(generation);
+    final scene = scenes.current!;
+    if (scenes.depth == 1 && scene is! TitleScene) _syncNearbyTarget();
+    _renderActiveScene(scene);
+    final dynamic input;
+    try {
+      input = await _waitForInput(
+        prompt: '输入指令编号或点击按钮...',
+        sceneInput: true,
+      );
+    } finally {
+      if (_sessionGeneration == generation) _isWaitingSceneInput = false;
     }
+    _ensureSession(generation);
+
+    final matched = _activeSnapshot.matchInput(input);
+    if (matched == null) {
+      buffer.printL('未识别的输入「$input」，请输入有效编号或点击按钮。', EngineColor.muted);
+      return;
+    }
+    if (!matched.button.enabled) {
+      final reason = matched.button.subtitle;
+      buffer.printL(
+        '当前无法执行「${matched.button.label}」${reason == null || reason.isEmpty ? '。' : ' · $reason'}',
+        EngineColor.muted,
+      );
+      return;
+    }
+
+    final result = await matched.button.onPressed(this);
+    _ensureSession(generation);
+    if (result != null && result is! EmptyNode) {
+      await runner.runNode(result, this);
+    }
+  }
+
+  void _ensureSession(int generation) {
+    if (_sessionGeneration != generation)
+      throw const _SessionCancelledException();
+  }
+
+  void _cancelPendingInput() {
+    final completer = _inputCompleter;
+    _clearPendingInput();
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(const _SessionCancelledException());
+    }
+  }
+
+  void _clearPendingInput() {
+    _typedInput?.timer?.cancel();
+    _typedInput = null;
     _inputCompleter = null;
     _waitMode = InputWaitMode.none;
     _isWaitingSceneInput = false;
+  }
+
+  void _completeInput(Object? value) {
+    final completer = _inputCompleter;
+    if (completer == null || completer.isCompleted) return;
+    _clearPendingInput();
+    completer.complete(value);
+    notifyListeners();
   }
 
   // ===========================================================================
@@ -823,7 +919,10 @@ class EraEngine extends EraContext
 
   @override
   void onBeforeRunStory(EraStory story) {
-    if (_suppressCheckpointCapture || _isExecutingCommand) return;
+    if (_replayGeneration == _sessionGeneration ||
+        _commandGeneration == _sessionGeneration) {
+      return;
+    }
     _lastActionCheckpoint = ActionCheckpoint(
       kind: ActionCheckpointKind.story,
       targetId: story.id,
@@ -840,15 +939,28 @@ class EraEngine extends EraContext
       buffer.printL('未找到编号为 $commandId 的指令。', EngineColor.crimson);
       return;
     }
-    if (!command.isAvailable(this)) {
-      buffer.printL('当前条件下无法执行「${command.name}」。', EngineColor.crimson);
+    final status = command.availability(this);
+    if (status != '') {
+      buffer.printL(
+          '当前无法执行「${command.name}」${status == null ? '。' : ' · $status'}',
+          EngineColor.muted);
       return;
     }
     await executeCommand(command);
   }
 
   Future<void> executeCommand(EraCommand command) async {
-    if (!_suppressCheckpointCapture) {
+    final cost = command.cost;
+    bool canPay() {
+      if (cost == null || cost.canPay(this)) return true;
+      buffer.printL(
+          '无法支付「${command.name}」的消耗：${cost.label}。', EngineColor.crimson);
+      return false;
+    }
+
+    if (!canPay()) return;
+    final generation = _sessionGeneration;
+    if (_replayGeneration != generation) {
       _lastActionCheckpoint = ActionCheckpoint(
         kind: ActionCheckpointKind.command,
         targetId: '${command.id}',
@@ -858,7 +970,8 @@ class EraEngine extends EraContext
       );
     }
 
-    _isExecutingCommand = true;
+    final previousCommandGeneration = _commandGeneration;
+    _commandGeneration = generation;
     try {
       final sceneDepthBefore = scenes.depth;
       buffer.clear();
@@ -881,7 +994,20 @@ class EraEngine extends EraContext
         },
       );
 
+      _ensureSession(generation);
+      if (cost != null) {
+        if (!canPay()) return;
+        await runner.runNode(
+          Sequence([
+            Mutate(cost.pay),
+            Notice('已消耗 ${cost.label}。', title: '行动成本'),
+          ]),
+          this,
+        );
+        _ensureSession(generation);
+      }
       await runner.runNode(command.body(this), this);
+      _ensureSession(generation);
       state.incrementTurn();
 
       await _emitLifecycle(
@@ -892,19 +1018,25 @@ class EraEngine extends EraContext
         },
       );
 
+      _ensureSession(generation);
       await saveManager.autoSave(state: state, locationName: locationName);
+      _ensureSession(generation);
       buffer.lineBreak();
 
       // 若游戏启用 pauseBeforeHub 节奏且未切入子场景，先停留供玩家读完本回合输出再刷新主场景
-      if (registry.uiConfig.scrollPolicy == ConsoleScrollPolicy.pauseBeforeHub &&
+      if (registry.uiConfig.scrollPolicy ==
+              ConsoleScrollPolicy.pauseBeforeHub &&
           scenes.depth == sceneDepthBefore &&
           !(scenes.current?.clearBeforeRender ?? true)) {
         await waitAnyKey(prompt: '点击控制台或按回车返回主界面...');
+        _ensureSession(generation);
         buffer.clear();
       }
       notifyListeners();
     } finally {
-      _isExecutingCommand = false;
+      if (_sessionGeneration == generation) {
+        _commandGeneration = previousCommandGeneration;
+      }
     }
   }
 
@@ -934,28 +1066,107 @@ class EraEngine extends EraContext
 
   /// 供侧边栏快捷切换当前互动目标
   void switchTarget(String characterId) {
-    if (!state.characters.containsKey(characterId) ||
-        characterId == state.masterId) {
+    final scene = scenes.current;
+    if (!isWaitingSceneInput ||
+        scene == null ||
+        characterId == state.masterId ||
+        characterId == state.targetId ||
+        !isCharacterHere(characterId)) {
       return;
     }
-    state.setTarget(characterId);
-    final npc = state.characters[characterId]!;
-    buffer.printL('当前互动目标已切换为：${npc.name}', EngineColor.sky);
+    state.targetId = characterId;
+    _renderActiveScene(scene, refresh: true, reveal: true);
+    state.touch();
     notifyListeners();
   }
 
   void sendInput(dynamic value) {
-    if (_inputCompleter != null && !_inputCompleter!.isCompleted) {
-      final completer = _inputCompleter!;
-      _inputCompleter = null;
-      _waitMode = InputWaitMode.none;
-      completer.complete(value);
-      notifyListeners();
+    if (value is SceneActionInput && !canSubmitSceneAction(value)) return;
+    if (value is ChoiceSpan && (isWaitingSceneInput || isWaitingAnyKey)) return;
+    final typed = _typedInput;
+    if (typed != null) {
+      if (value != '__continue__' && (value is String || value is int)) {
+        typed.submit(value.toString());
+      }
+      return;
     }
+    _completeInput(value);
   }
+
+  bool canSubmitSceneAction(SceneActionInput input) =>
+      isWaitingSceneInput && _activeSnapshot.ownsInput(input);
 
   @override
   Future<dynamic> waitInput({String? prompt}) => _waitForInput(prompt: prompt);
+
+  @override
+  Future<InputResponse<T>> readInput<T extends Object>(
+      InputRequest<T> request) {
+    final fallback = request.defaultValue;
+    final failure = fallback == null ? null : request.validate?.call(fallback);
+    if (failure != null) {
+      throw ArgumentError.value(fallback, 'defaultValue', failure);
+    }
+
+    _cancelPendingInput();
+    final generation = _sessionGeneration;
+    final completer = Completer<InputResponse<T>>();
+    final prompt = InputPrompt(request);
+    _inputCompleter = completer;
+    _waitMode = InputWaitMode.value;
+    _inputPrompt = prompt.text;
+
+    void finish(InputEnd end, T? value) {
+      if (!identical(activeInput, prompt)) return;
+      _completeInput(InputResponse<T>(end, value));
+    }
+
+    bool submit(String raw) {
+      final usesDefault = raw.trim().isEmpty && fallback != null;
+      final value = usesDefault ? fallback : request.parse(raw);
+      final error = value == null
+          ? request.invalidMessage
+          : request.validate?.call(value);
+      if (error != null) {
+        buffer.markAnchor();
+        buffer.printL(error, EngineColor.crimson);
+        return false;
+      }
+      finish(usesDefault ? InputEnd.defaulted : InputEnd.submitted, value);
+      return true;
+    }
+
+    final timeout = request.timeout;
+    _typedInput = _TypedInput(
+      prompt,
+      submit,
+      () => finish(InputEnd.cancelled, null),
+      timeout == null
+          ? null
+          : Timer(timeout, () => finish(InputEnd.timedOut, fallback)),
+    );
+    notifyListeners();
+    return completer.future.then((response) {
+      _ensureSession(generation);
+      return response;
+    });
+  }
+
+  bool submitTypedInput(InputPrompt prompt, String raw) {
+    final pending = _typedInput;
+    return pending != null &&
+        identical(pending.prompt, prompt) &&
+        pending.submit(raw);
+  }
+
+  void cancelTypedInput(InputPrompt prompt) {
+    final pending = _typedInput;
+    if (pending != null &&
+        identical(pending.prompt, prompt) &&
+        prompt.allowCancel) {
+      pending.cancel();
+    }
+  }
 
   Future<dynamic> _waitForInput({String? prompt, bool sceneInput = false}) {
     _cancelPendingInput();
@@ -972,11 +1183,12 @@ class EraEngine extends EraContext
   Future<void> waitAnyKey({String prompt = '点击控制台或按回车继续...'}) async {
     buffer.printButtonL('▸ $prompt', '__continue__', color: EngineColor.muted);
     _cancelPendingInput();
-    _inputCompleter = Completer<dynamic>();
+    final completer = Completer<dynamic>();
+    _inputCompleter = completer;
     _waitMode = InputWaitMode.anyKey;
     _inputPrompt = prompt;
     notifyListeners();
-    await _inputCompleter!.future;
+    await completer.future;
   }
 
   @override
@@ -989,7 +1201,45 @@ class EraEngine extends EraContext
   }
 
   @override
+  Future<Object?> presentScene(EraScene scene) async {
+    final frame = _PresentedScene(_sessionGeneration, scenes.depth);
+    final parentBuffer = buffer.capture();
+    _presentedScenes.add(frame);
+    Object? result;
+    try {
+      buffer.clear();
+      await pushScene(scene);
+      while (scenes.depth > frame.parentDepth) {
+        await _runSceneAction(frame.generation);
+      }
+    } on _PresentedSceneReturn catch (signal) {
+      result = signal.result;
+    } finally {
+      _presentedScenes.remove(frame);
+      while (_sessionGeneration == frame.generation &&
+          scenes.depth > frame.parentDepth) {
+        await scenes.pop(this);
+      }
+      if (_sessionGeneration == frame.generation) buffer.restore(parentBuffer);
+    }
+    _ensureSession(frame.generation);
+    return result;
+  }
+
+  @override
+  Never returnSceneResult(Object? result) {
+    if (_currentPresentation == null) {
+      throw StateError('ReturnSceneResult requires an active PresentScene');
+    }
+    throw _PresentedSceneReturn(result);
+  }
+
+  @override
   Future<void> popScene({bool clearScreen = true}) async {
+    final frame = _currentPresentation;
+    if (frame != null && scenes.depth == frame.parentDepth + 1) {
+      returnSceneResult(null);
+    }
     if (clearScreen) buffer.clear();
     await scenes.pop(this);
     notifyListeners();
@@ -1050,6 +1300,7 @@ class EraEngine extends EraContext
     if (slots <= 0) return;
     final before = calendar;
     state.advanceTime(slots, registry.calendarConfig.clock);
+    _syncNearbyTarget();
     final after = calendar;
     await _emitCalendarTransition(before, after, slots: slots);
   }
@@ -1059,6 +1310,7 @@ class EraEngine extends EraContext
     if (minutes <= 0) return;
     final before = calendar;
     state.advanceMinutes(minutes, clock: registry.calendarConfig.clock);
+    _syncNearbyTarget();
     final after = calendar;
     await _emitCalendarTransition(before, after, minutes: minutes);
   }
@@ -1066,6 +1318,7 @@ class EraEngine extends EraContext
   @override
   Future<void> onSetClock(int hour, int minute) async {
     state.setClock(hour, minute, clock: registry.calendarConfig.clock);
+    _syncNearbyTarget();
     await _emitLifecycle(
       EngineLifecycleEvent.onTimeAdvanced,
       metadata: <String, dynamic>{
@@ -1173,6 +1426,7 @@ class EraEngine extends EraContext
     final prev = state.currentLocationId;
     if (prev == locationId) return;
     state.setLocation(locationId);
+    _syncNearbyTarget();
     await _emitLifecycle(
       EngineLifecycleEvent.onLocationChanged,
       metadata: <String, dynamic>{'from': prev, 'to': locationId},
@@ -1198,6 +1452,7 @@ class EraEngine extends EraContext
   }
 
   void dispose() {
+    _sessionGeneration++;
     _cancelPendingInput();
     buffer.disposeObservable();
     state.disposeObservable();

@@ -86,6 +86,7 @@ class EngineRegistry {
   final Map<String, LocationDefinition> _locations =
       <String, LocationDefinition>{};
   final Map<String, Character> _characterTemplates = <String, Character>{};
+  final Map<String, CharacterLocationResolver> _characterLocations = {};
   final Map<int, EraCommand> _commands = <int, EraCommand>{};
   final Map<String, ItemDefinition> _items = <String, ItemDefinition>{};
   final Map<String, ShopDefinition> _shops = <String, ShopDefinition>{};
@@ -117,8 +118,17 @@ class EngineRegistry {
       _locations[location.id] = location;
   LocationDefinition? getLocation(String id) => _locations[id];
 
-  void registerCharacter(Character character) =>
-      _characterTemplates[character.id] = character.clone();
+  void registerCharacter(Character character, {CharacterLocationResolver? location}) {
+    _characterTemplates[character.id] = character.clone();
+    if (location == null) {
+      _characterLocations.remove(character.id);
+    } else {
+      _characterLocations[character.id] = location;
+    }
+  }
+
+  CharacterLocationResolver? getCharacterLocation(String id) =>
+      _characterLocations[id];
 
   void registerCommand(EraCommand command) => _commands[command.id] = command;
   EraCommand? getCommand(int id) => _commands[id];
@@ -166,6 +176,7 @@ class EngineRegistry {
     uiConfig = const GameUiConfig();
     _locations.clear();
     _characterTemplates.clear();
+    _characterLocations.clear();
     _commands.clear();
     _items.clear();
     _shops.clear();

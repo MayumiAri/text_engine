@@ -12,11 +12,13 @@ import 'theme.dart';
 class StatusSidebar extends StatefulWidget {
   final EraEngine engine;
   final double width;
+  final VoidCallback? onTargetSelected;
 
   const StatusSidebar({
     super.key,
     required this.engine,
     this.width = 320,
+    this.onTargetSelected,
   });
 
   @override
@@ -266,8 +268,8 @@ class _StatusSidebarState extends State<StatusSidebar> {
   Widget _buildCharacterTab(GameState state) {
     final ui = widget.engine.registry.uiConfig;
     final master = state.master;
-    final companions = state.companions;
-    final target = state.target;
+    final nearby = widget.engine.charactersHere;
+    final target = nearby.where((npc) => npc.id == state.targetId).firstOrNull;
     final masterVisibleBases = master.bases.entries
         .where((e) => ui.isBaseVisible(widget.engine, master, e.key))
         .toList();
@@ -281,6 +283,71 @@ class _StatusSidebarState extends State<StatusSidebar> {
       key: const PageStorageKey<String>('character-status'),
       padding: const EdgeInsets.all(16),
       children: [
+        _characterCard([
+          _buildSectionTitle('附近人物'),
+          const SizedBox(height: 8),
+          if (nearby.isEmpty)
+            _buildSubLabel('这里没有可互动的人物')
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final npc in nearby)
+                  Tooltip(
+                    message: widget.engine.characterLocation(npc.id) == null
+                        ? '随行'
+                        : widget.engine.locationName,
+                    child: ChoiceChip(
+                      label: Text(npc.name),
+                      visualDensity: VisualDensity.compact,
+                      selected: npc.id == target?.id,
+                      showCheckmark: true,
+                      selectedColor: ConsolePalette.accentSurface,
+                      checkmarkColor: ConsolePalette.accent,
+                      labelStyle: TextStyle(
+                        color: npc.id == target?.id
+                            ? ConsolePalette.accent
+                            : ConsolePalette.textBody,
+                        fontSize: 12.5,
+                      ),
+                      side: BorderSide(
+                        color: npc.id == target?.id
+                            ? ConsolePalette.accent
+                            : ConsolePalette.border,
+                      ),
+                      onSelected: widget.engine.isWaitingSceneInput
+                          ? (selected) {
+                              if (!selected) return;
+                              widget.engine.switchTarget(npc.id);
+                              widget.onTargetSelected?.call();
+                            }
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+          if (target != null) ...[
+            const SizedBox(height: 12),
+            if (target.title.isNotEmpty || target.talents.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _buildSubLabel([
+                  if (target.title.isNotEmpty) target.title,
+                  if (target.talents.isNotEmpty)
+                    target.talents.keys.join(' / '),
+                ].join(' · ')),
+              ),
+            for (final entry in targetVisibleBases)
+              _buildProgressRow(
+                entry.key,
+                entry.value.current,
+                entry.value.max,
+                _colorForBase(entry.key),
+              ),
+          ],
+        ]),
+        const SizedBox(height: 12),
         _characterCard([
           _buildSectionTitle(
               '${master.name}${master.title.isEmpty ? '' : ' · ${master.title}'}'),
@@ -337,65 +404,6 @@ class _StatusSidebarState extends State<StatusSidebar> {
             ),
           ],
         ]),
-        if (companions.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _characterCard([
-            _buildSectionTitle('当前互动目标'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: companions.map((npc) {
-                final selected = npc.id == state.targetId;
-                return OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: selected
-                        ? ConsolePalette.accent
-                        : ConsolePalette.textMuted,
-                    backgroundColor: selected
-                        ? ConsolePalette.accentSurface
-                        : Colors.transparent,
-                    side: BorderSide(
-                      color: selected
-                          ? ConsolePalette.accent
-                          : ConsolePalette.border,
-                    ),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    minimumSize: const Size(0, 32),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  onPressed: () => widget.engine.switchTarget(npc.id),
-                  child: Text(npc.name, style: const TextStyle(fontSize: 12.5)),
-                );
-              }).toList(),
-            ),
-            if (target != null) ...[
-              const SizedBox(height: 12),
-              if (target.title.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '${target.title}${target.talents.isEmpty ? '' : ' · ${target.talents.keys.join(' / ')}'}',
-                    style: const TextStyle(
-                      color: ConsolePalette.textMuted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              ...targetVisibleBases.map(
-                (e) => _buildProgressRow(
-                  e.key,
-                  e.value.current,
-                  e.value.max,
-                  _colorForBase(e.key),
-                ),
-              ),
-            ],
-          ]),
-        ],
       ],
     );
   }

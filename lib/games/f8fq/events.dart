@@ -1,4 +1,5 @@
 import '../../core/era_core.dart';
+import 'ligan.dart';
 import 'scenes.dart';
 import 'state_extensions.dart';
 
@@ -480,7 +481,7 @@ void registerFeibaStoriesAndEvents(EngineRegistry reg) {
       trigger: EngineLifecycleEvent.onLocationChanged,
       priority: 140,
       once: true,
-      when: (ctx) => ctx.at('studio_6324'),
+      when: (ctx) => ctx.at('studio_6324') && ctx.isCharacterHere(liganId),
       body: (_) => const RunStory('story_6324_first_visit'),
     ),
   );

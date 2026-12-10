@@ -1,4 +1,5 @@
 import '../../core/era_core.dart';
+import 'ligan.dart';
 import 'scenes.dart';
 import 'state_extensions.dart';
 
@@ -15,6 +16,7 @@ void registerFeibaCommands(EngineRegistry reg) {
       description: '在当前地点四处转转找乐子、捡漏或搜集直播素材。',
       priority: 95,
       available: (ctx) => ctx.hp >= 80,
+      disabledReason: (_) => '需要 80 体力',
       body: (ctx) => Sequence([
         Mutate((tx) => tx
           ..hp(-80)
@@ -42,11 +44,16 @@ void registerFeibaCommands(EngineRegistry reg) {
                 }),
                 Narrate(
                   switch (c.locationId) {
-                    'subway' => '你在地铁口偶遇一位老水友，对方塞给你一杯迎宾酒还转了笔赞助费！（资金 +¥90，热度 +25，好感 +12）',
-                    'studio_6324' => '你在工作室沙发缝里翻出一盘陈年录像带和几张百元大钞！（资金 +¥90，热度 +25，好感 +12）',
-                    'wuhan_hotel' => '你在酒店走廊拍了段抽象短视频，刚发出去就收获一波转发！（资金 +¥90，热度 +25，好感 +12）',
-                    'carnival' => '你在嘉年华展台顺手帮水友签名合影，意外涨了一波线下人气！（资金 +¥90，热度 +25，好感 +12）',
-                    'restroom' => '你在公厕角落居然发现一只闪闪发光的纪念白瓷碗，顺手捡到水友遗落的红包！（资金 +¥90，热度 +25）',
+                    'subway' =>
+                      '你在地铁口偶遇一位老水友，对方塞给你一杯迎宾酒还转了笔赞助费！（资金 +¥90，热度 +25，好感 +12）',
+                    'studio_6324' =>
+                      '你在工作室沙发缝里翻出一盘陈年录像带和几张百元大钞！（资金 +¥90，热度 +25，好感 +12）',
+                    'wuhan_hotel' =>
+                      '你在酒店走廊拍了段抽象短视频，刚发出去就收获一波转发！（资金 +¥90，热度 +25，好感 +12）',
+                    'carnival' =>
+                      '你在嘉年华展台顺手帮水友签名合影，意外涨了一波线下人气！（资金 +¥90，热度 +25，好感 +12）',
+                    'restroom' =>
+                      '你在公厕角落居然发现一只闪闪发光的纪念白瓷碗，顺手捡到水友遗落的红包！（资金 +¥90，热度 +25）',
                     _ => '咦？这都有顺手素材收哦！（资金 +¥90，热度 +25，好感度 +12）',
                   },
                   color: EngineColor.emerald,
@@ -85,7 +92,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                 '张顺飞在公共厕所中安心歇息，与老鼠蟑螂亲切交流人生，烦恼一扫而空。',
                 color: EngineColor.sky,
               ),
-              const FeibaDeltaSummary(['体力 +360', '气力 +300', '心态 +25'], color: EngineColor.sky),
+              const FeibaDeltaSummary(['体力 +360', '气力 +300', '心态 +25'],
+                  color: EngineColor.sky),
               const UnlockMemeNode('meme_toilet_friend'),
             ])
           : Sequence([
@@ -98,7 +106,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                 '${ctx.master.name}在【${ctx.locationName}】找了个角落靠墙打盹，顺便喝了口温水。',
                 color: EngineColor.sky,
               ),
-              const FeibaDeltaSummary(['体力 +260', '气力 +220', '心态 +10'], color: EngineColor.sky),
+              const FeibaDeltaSummary(['体力 +260', '气力 +220', '心态 +10'],
+                  color: EngineColor.sky),
             ]),
     ),
   );
@@ -115,6 +124,7 @@ void registerFeibaCommands(EngineRegistry reg) {
       priority: 105,
       locationIds: const <String>['subway', 'camp'],
       available: (ctx) => ctx.hp >= 100,
+      disabledReason: (_) => '需要 100 体力',
       body: (_) => Sequence([
         Mutate((tx) => tx
           ..hp(-100)
@@ -158,6 +168,7 @@ void registerFeibaCommands(EngineRegistry reg) {
       description: '上演直播界极动极静的「哎哟我肚肚好疼啊……但是没事」经典整活。',
       priority: 100,
       available: (ctx) => ctx.hp >= 100,
+      disabledReason: (_) => '需要 100 体力',
       body: (_) => Sequence([
         Mutate((tx) => tx
           ..hp(-200)
@@ -208,6 +219,7 @@ void registerFeibaCommands(EngineRegistry reg) {
       priority: 140,
       locationIds: const <String>['guangan_room', 'studio_6324', 'wuhan_hotel'],
       available: (ctx) => ctx.hp >= 120 && ctx.sp >= 80,
+      disabledReason: (_) => '需要 120 体力和 80 气力',
       body: (ctx) => Menu(
         title: '今晚直播间准备播点什么？',
         options: <MenuOption>[
@@ -248,7 +260,9 @@ void registerFeibaCommands(EngineRegistry reg) {
       description: '接手抽象工作室最狂野的副视角深夜档，高风险高热度高底薪。',
       priority: 130,
       locationIds: const <String>['studio_6324'],
-      available: (ctx) => !ctx.studioClosed && ctx.hp >= 150 && ctx.sp >= 120,
+      visibleWhen: (ctx) => !ctx.studioClosed,
+      available: (ctx) => ctx.hp >= 150 && ctx.sp >= 120,
+      disabledReason: (_) => '需要 150 体力和 120 气力',
       body: (_) => Sequence([
         Mutate((tx) => tx
           ..hp(-150)
@@ -277,7 +291,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                     '嗨呀！昨晚二台全靠顺飞稳住场子，三千块底薪给你加个鸡腿！',
                     speakerColor: EngineColor.amber,
                   ),
-                  const FeibaDeltaSummary(['资金 +¥260', '热度 +95', '李赣好感 +18', '心态 -8']),
+                  const FeibaDeltaSummary(
+                      ['资金 +¥260', '热度 +95', '李赣好感 +18', '心态 -8']),
                 ])
               : Sequence([
                   Mutate((tx) => tx
@@ -310,8 +325,9 @@ void registerFeibaCommands(EngineRegistry reg) {
       category: '互动',
       description: '和「电竞李伯清」李老八摆龙门阵，切磋直播整活技巧并提升好感。',
       priority: 120,
-      available: (ctx) =>
-          (ctx.at('studio_6324') || ctx.targetIs('ligan')) && ctx.sp >= 60,
+      visibleWhen: (ctx) => ctx.isCharacterHere(liganId),
+      available: (ctx) => ctx.sp >= 60,
+      disabledReason: (_) => '需要 60 气力',
       body: (ctx) => Sequence([
         Mutate((tx) => tx
           ..sp(-60)
@@ -343,7 +359,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                           Mutate((tx) => tx
                             ..abl('整活', 1)
                             ..exp('整活经验', -60)),
-                          const Notice('听了老八几堂实战评书，你的【整活】能力提升至下一级！', tone: CalloutTone.success),
+                          const Notice('听了老八几堂实战评书，你的【整活】能力提升至下一级！',
+                              tone: CalloutTone.success),
                         ])
                       : const EmptyNode(),
                 ),
@@ -362,8 +379,14 @@ void registerFeibaCommands(EngineRegistry reg) {
                   '哎哟说啥子嘛！我老八身经百战，接个电话还能出什么大事？嚯嚯嚯……',
                   speakerColor: EngineColor.amber,
                 ),
-                const FeibaDeltaSummary(['李赣好感 +18', '心态 +10'], color: EngineColor.sky),
+                const FeibaDeltaSummary(['李赣好感 +18', '心态 +10'],
+                    color: EngineColor.sky),
               ]),
+            ),
+            MenuOption(
+              label: '跟李赣试播三轮',
+              when: ctx.isCharacterHere(liganId),
+              next: NodeBuilder((_) => inviteLiganToTrial()),
             ),
           ],
         ),
@@ -383,11 +406,12 @@ void registerFeibaCommands(EngineRegistry reg) {
       category: '互动',
       description: '找「带带大师兄」高强度口才切磋，修炼嘴硬功力或一起应对背锅热搜。',
       priority: 120,
-      available: (ctx) =>
-          (ctx.at('studio_6324') ||
-              ctx.at('carnival') ||
-              ctx.targetIs('sunxiaochuan')) &&
-          ctx.sp >= 60,
+      visibleWhen: (ctx) =>
+          ctx.at('studio_6324') ||
+          ctx.at('carnival') ||
+          ctx.targetIs('sunxiaochuan'),
+      available: (ctx) => ctx.sp >= 60,
+      disabledReason: (_) => '需要 60 气力',
       body: (_) => Sequence([
         Mutate((tx) => tx
           ..sp(-60)
@@ -425,7 +449,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                           '哈哈哈哈行！还是你嘴硬起来有节目效果，直播间礼物都刷起来了！',
                           speakerColor: EngineColor.rose,
                         ),
-                        const FeibaDeltaSummary(['孙笑川好感 +28', '热度 +60', '资金 +¥110']),
+                        const FeibaDeltaSummary(
+                            ['孙笑川好感 +28', '热度 +60', '资金 +¥110']),
                       ])
                     : Sequence([
                         Mutate((tx) => tx
@@ -467,7 +492,8 @@ void registerFeibaCommands(EngineRegistry reg) {
                   Mutate((tx) => tx
                     ..abl('嘴硬', 1)
                     ..exp('嘴硬经验', -60)),
-                  const Notice('在大师兄的高强度耳濡目染下，你的【嘴硬】能力提升了 1 级！', tone: CalloutTone.success),
+                  const Notice('在大师兄的高强度耳濡目染下，你的【嘴硬】能力提升了 1 级！',
+                      tone: CalloutTone.success),
                 ])
               : const EmptyNode(),
         ),
@@ -487,9 +513,11 @@ void registerFeibaCommands(EngineRegistry reg) {
       category: '互动',
       description: '和初代老友飞马聊聊白粥哲学、蹭口热粥稳心态并增进羁绊。',
       priority: 110,
-      available: (ctx) =>
-          (ctx.at('subway') || ctx.at('restroom') || ctx.targetIs('feima')) &&
-          ctx.sp >= 40,
+      visibleWhen: (ctx) =>
+          ctx.isCharacterHere('feima') &&
+          (ctx.at('subway') || ctx.at('restroom') || ctx.targetIs('feima')),
+      available: (ctx) => ctx.sp >= 40,
+      disabledReason: (_) => '需要 40 气力',
       body: (_) => Sequence([
         Mutate((tx) => tx
           ..sp(-40)
@@ -525,6 +553,7 @@ void registerFeibaCommands(EngineRegistry reg) {
       priority: 135,
       locationIds: const <String>['carnival'],
       available: (ctx) => ctx.hp >= 120 && ctx.sp >= 100,
+      disabledReason: (_) => '需要 120 体力和 100 气力',
       body: (ctx) => Sequence([
         Mutate((tx) => tx
           ..hp(-120)
@@ -591,7 +620,8 @@ void registerFeibaCommands(EngineRegistry reg) {
           '你把手机扣在洗手台上，对着镜子搓了把冷水，认真练习了三遍招牌笑容：「嚯嚯嚯……其实真不是我的问题，但是没事。」',
           color: EngineColor.violet,
         ),
-        const FeibaDeltaSummary(['心态 +40', '气力 +120'], color: EngineColor.violet),
+        const FeibaDeltaSummary(['心态 +40', '气力 +120'],
+            color: EngineColor.violet),
         const UnlockMemeNode('meme_toilet_friend'),
       ]),
     ),
@@ -666,7 +696,8 @@ EraNode _buildLolStreamNode() {
                       Mutate((tx) => tx
                         ..abl('操作', 1)
                         ..exp('操作经验', -60)),
-                      const Notice('手感火热！你的【操作】能力提升至下一级！', tone: CalloutTone.success),
+                      const Notice('手感火热！你的【操作】能力提升至下一级！',
+                          tone: CalloutTone.success),
                     ])
                   : const EmptyNode(),
             ),
@@ -742,7 +773,8 @@ EraNode _buildLolStreamNode() {
                       '你面无表情地光速点了「再来一局」，弹幕刷起一片「抽象圣体名不虚传」。',
                       color: EngineColor.muted,
                     ),
-                    const FeibaDeltaSummary(['资金 +¥60', '热度 +35', '心态 -12'], color: EngineColor.amber),
+                    const FeibaDeltaSummary(['资金 +¥60', '热度 +35', '心态 -12'],
+                        color: EngineColor.amber),
                   ]),
                 ),
               ],
@@ -842,7 +874,8 @@ EraNode _buildDeltaStreamNode() {
                 '撤离倒计时最后一秒被老六阴了一手，节目效果直接拉满，虽然破产但水友看得很开心。',
                 color: EngineColor.amber,
               ),
-              const FeibaDeltaSummary(['资金 +¥90', '热度 +45', '心态 -8'], color: EngineColor.amber),
+              const FeibaDeltaSummary(['资金 +¥90', '热度 +45', '心态 -8'],
+                  color: EngineColor.amber),
             ]),
     ),
     Mutate((tx) => tx.advanceTime(1)),
@@ -878,7 +911,8 @@ EraNode _buildWuhanSofaStreamNode() {
                         '咦？这又都有火箭收啊？嚯嚯嚯……谢谢老板的火箭，真的好兄弟呀我的妈呀！',
                         speakerColor: EngineColor.sky,
                       ),
-                      const FeibaDeltaSummary(['资金 +¥420', '热度 +120', '火箭 +1', '心态 +15']),
+                      const FeibaDeltaSummary(
+                          ['资金 +¥420', '热度 +120', '火箭 +1', '心态 +15']),
                     ])
                   : Sequence([
                       Mutate((tx) => tx

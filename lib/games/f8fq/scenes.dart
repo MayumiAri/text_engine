@@ -1,4 +1,5 @@
 import '../../core/era_core.dart';
+import 'ligan.dart';
 import 'state_extensions.dart';
 
 /// 主场景顶部动态横幅：展示直播季倒计时、直播间段位、图鉴进度与当前同伴一句经典吐槽
@@ -7,6 +8,7 @@ class FeibaHubHeader extends StatelessEraNode {
 
   @override
   EraNode build(EraContext ctx) {
+    final liganHere = ctx.isCharacterHere(liganId);
     final companionLine = switch ((ctx.target?.id, ctx.locationId)) {
       ('ligan', 'studio_6324') => const Say(
           '李赣',
@@ -78,6 +80,7 @@ class FeibaHubHeader extends StatelessEraNode {
           newLine: false,
         ),
       ]),
+      if (liganHere) const Narrate('你在这里碰见了李赣，他招手问你要不要试播三轮。'),
       companionLine,
     ]);
   }
@@ -164,8 +167,9 @@ class FeibaLiveDashboardScene extends EraScene {
 
   EraNode _buildOverviewTab(EraContext ctx) {
     final alreadyCheckedToday = ctx.flag<int>('tieba_last_day') == ctx.day;
-    final studioStatus =
-        ctx.studioClosed ? '已因外放电话风波解散（单飞独立直播间加成生效中！）' : '24 小时运转中（主台 + 深夜二台开放）';
+    final studioStatus = ctx.studioClosed
+        ? '已因外放电话风波解散（单飞独立直播间加成生效中！）'
+        : '24 小时运转中（主台 + 深夜二台开放）';
 
     return Sequence([
       Narrate(

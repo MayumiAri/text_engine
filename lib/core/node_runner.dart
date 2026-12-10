@@ -2,6 +2,7 @@ import 'check_system.dart';
 import 'dialogue_log.dart';
 import 'era_command.dart';
 import 'era_node.dart';
+import 'input_request.dart';
 import 'text_buffer.dart';
 import 'text_span.dart';
 
@@ -12,6 +13,7 @@ abstract class NodeExecutionHost {
   CheckSystem get checks;
 
   Future<dynamic> waitInput({String? prompt});
+  Future<InputResponse<T>> readInput<T extends Object>(InputRequest<T> request);
   Future<void> waitAnyKey({String prompt = '点击控制台或按回车继续...'});
 
   Future<void> onAdvanceTime(int slots);
@@ -22,6 +24,8 @@ abstract class NodeExecutionHost {
   EraStory? getStory(String storyId);
   Future<void> executeCommandById(int commandId);
   Future<void> pushScene(EraScene scene);
+  Future<Object?> presentScene(EraScene scene);
+  Never returnSceneResult(Object? result);
   Future<void> popScene({bool clearScreen = true});
   Future<void> replaceScene(EraScene scene);
   Future<void> startNewGame();
@@ -36,6 +40,14 @@ abstract class NodeExecutionHost {
     EngineColor? speakerColor,
     String? detail,
   });
+}
+
+/// 一次场景渲染产生的按钮输入。键盘仍可以发送裸编号。
+class SceneActionInput {
+  final int id;
+  final Object _scope;
+
+  const SceneActionInput._(this.id, this._scope);
 }
 
 /// 场景渲染时自动收集到的按钮路由绑定项
@@ -54,14 +66,19 @@ class SceneRenderSnapshot {
   final Map<int, SceneActionBinding> byId;
   final Map<String, SceneActionBinding> byLabel;
   final List<QuickActionItem> quickActions;
+  final Object? _inputScope;
 
   const SceneRenderSnapshot({
     this.byId = const <int, SceneActionBinding>{},
     this.byLabel = const <String, SceneActionBinding>{},
     this.quickActions = const <QuickActionItem>[],
-  });
+    Object? inputScope,
+  }) : _inputScope = inputScope;
+
+  bool ownsInput(SceneActionInput input) => identical(input._scope, _inputScope);
 
   SceneActionBinding? matchInput(dynamic input) {
+    if (input is SceneActionInput) return ownsInput(input) ? byId[input.id] : null;
     final raw = input.toString().trim();
     final asInt = input is int ? input : int.tryParse(raw);
     if (asInt != null && byId.containsKey(asInt)) {
@@ -88,6 +105,7 @@ class EraNodeRunner {
     final byLabel = <String, SceneActionBinding>{};
     final quickActions = <QuickActionItem>[];
     final usedIds = <int>{};
+    final inputScope = Object();
     int nextAutoId = 1;
 
     // 预扫描显式 commandId，避免自动编号与之冲突
@@ -118,6 +136,7 @@ class EraNodeRunner {
         host,
         inline: false,
         allocateId: allocateId,
+        inputScope: inputScope,
         byId: byId,
         byLabel: byLabel,
         quickActions: quickActions,
@@ -128,6 +147,7 @@ class EraNodeRunner {
       byId: byId,
       byLabel: byLabel,
       quickActions: quickActions,
+      inputScope: inputScope,
     );
   }
 
@@ -154,6 +174,7 @@ class EraNodeRunner {
     NodeExecutionHost host, {
     required bool inline,
     required int Function(int? explicit) allocateId,
+    required Object inputScope,
     required Map<int, SceneActionBinding> byId,
     required Map<String, SceneActionBinding> byLabel,
     required List<QuickActionItem> quickActions,
@@ -168,6 +189,7 @@ class EraNodeRunner {
         host,
         inline: inline,
         allocateId: allocateId,
+        inputScope: inputScope,
         byId: byId,
         byLabel: byLabel,
         quickActions: quickActions,
@@ -180,6 +202,7 @@ class EraNodeRunner {
         host,
         inline: inline,
         allocateId: allocateId,
+        inputScope: inputScope,
         byId: byId,
         byLabel: byLabel,
         quickActions: quickActions,
@@ -193,6 +216,7 @@ class EraNodeRunner {
           host,
           inline: inline,
           allocateId: allocateId,
+          inputScope: inputScope,
           byId: byId,
           byLabel: byLabel,
           quickActions: quickActions,
@@ -207,6 +231,7 @@ class EraNodeRunner {
           host,
           inline: true,
           allocateId: allocateId,
+          inputScope: inputScope,
           byId: byId,
           byLabel: byLabel,
           quickActions: quickActions,
@@ -217,6 +242,7 @@ class EraNodeRunner {
     }
     if (node is ActionButton) {
       final assignedId = allocateId(node.commandId);
+      final input = SceneActionInput._(assignedId, inputScope);
       final displayLabel = node.label.startsWith('[')
           ? node.label
           : '[$assignedId] ${node.label}';
@@ -227,7 +253,7 @@ class EraNodeRunner {
       if (inline || !node.newLine) {
         buffer.printButton(
           displayLabel,
-          assignedId,
+          input,
           color: node.color ?? EngineColor.accent,
           bold: node.bold,
           enabled: node.enabled,
@@ -236,7 +262,7 @@ class EraNodeRunner {
       } else {
         buffer.printButtonL(
           displayLabel,
-          assignedId,
+          input,
           color: node.color ?? EngineColor.accent,
           bold: node.bold,
           enabled: node.enabled,
@@ -248,7 +274,7 @@ class EraNodeRunner {
         quickActions.add(
           QuickActionItem(
             label: displayLabel,
-            inputValue: assignedId,
+            inputValue: input,
             category: node.category,
             subtitle: node.subtitle,
             enabled: node.enabled,
@@ -451,6 +477,12 @@ class EraNodeRunner {
       return null;
     }
 
+    if (node is ReadInput) {
+      buffer.printL(node.request.prompt, EngineColor.brightText, true);
+      final next = await node.resolve(ctx, host.readInput);
+      return _executeNode(next, host, inline: inline);
+    }
+
     if (node is JumpTo) {
       return _JumpSignal(node.nodeId);
     }
@@ -473,6 +505,15 @@ class EraNodeRunner {
     if (node is PushScene) {
       await host.pushScene(node.scene);
       return null;
+    }
+
+    if (node is PresentScene) {
+      final result = await host.presentScene(node.scene);
+      return _executeNode(node.resume(ctx, result), host, inline: inline);
+    }
+
+    if (node is ReturnSceneResult) {
+      host.returnSceneResult(node.result);
     }
 
     if (node is PopScene) {
