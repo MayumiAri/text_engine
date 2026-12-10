@@ -4,7 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
+FlutterWindow::FlutterWindow(const flutter::DartProject &project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
@@ -25,7 +25,6 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  // FLUTTER_DISABLE_WM_GETOBJECT: 必须在 SetChildContent (内部会触发 SetFocus) 之前拦截渲染子窗口 WM_GETOBJECT，避免首次焦点触发 AccessibilityBridge。
   HWND view_hwnd = flutter_controller_->view()->GetNativeWindow();
   if (view_hwnd != nullptr) {
     WNDPROC orig_proc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(
@@ -39,9 +38,7 @@ bool FlutterWindow::OnCreate() {
   }
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  flutter_controller_->engine()->SetNextFrameCallback([&]() { this->Show(); });
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -86,9 +83,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+  case WM_FONTCHANGE:
+    flutter_controller_->engine()->ReloadSystemFonts();
+    break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
@@ -99,8 +96,8 @@ LRESULT CALLBACK FlutterWindow::FlutterViewNoA11yWndProc(
   if (message == WM_GETOBJECT) {
     return 0;
   }
-  auto orig_proc = reinterpret_cast<WNDPROC>(
-      ::GetPropW(hwnd, L"FlutterNoA11yOrigWndProc"));
+  auto orig_proc =
+      reinterpret_cast<WNDPROC>(::GetPropW(hwnd, L"FlutterNoA11yOrigWndProc"));
   if (orig_proc != nullptr) {
     return ::CallWindowProcW(orig_proc, hwnd, message, wparam, lparam);
   }

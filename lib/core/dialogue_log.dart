@@ -58,12 +58,7 @@ class LogEntry {
     final colorName = json['speakerColor'] as String?;
     EngineColor? speakerColor;
     if (colorName != null && colorName.isNotEmpty) {
-      for (final c in EngineColor.values) {
-        if (c.name == colorName) {
-          speakerColor = c;
-          break;
-        }
-      }
+      speakerColor = EngineColor.parse(colorName);
     }
     return LogEntry(
       id: (json['id'] as num?)?.toInt() ?? 0,
@@ -84,7 +79,9 @@ class LogEntry {
         'id': id,
         'kind': kind.name,
         if (speaker != null) 'speaker': speaker,
-        if (speakerColor != null) 'speakerColor': speakerColor!.name,
+        if (speakerColor != null)
+          'speakerColor':
+              '#${speakerColor!.argb.toRadixString(16).padLeft(8, '0')}',
         'text': text,
         if (detail != null) 'detail': detail,
         'day': day,

@@ -291,7 +291,8 @@ class EraNodeRunner {
       final builder = story.nodes[currentId];
       if (builder == null) break;
 
-      final signal = await _executeNode(builder(host.context), host, inline: false);
+      final signal =
+          await _executeNode(builder(host.context), host, inline: false);
       currentId = signal?.targetNodeId;
     }
 
@@ -386,11 +387,12 @@ class EraNodeRunner {
       };
       host.recordDialogueLog(
         kind: LogEntryKind.check,
-        detail: '${result.label} · $outcomeText',
+        detail: '${result.request.label} · $outcomeText',
         text:
-            '总计 ${result.total} / 难度 ${result.difficulty}（掷骰 ${result.diceTotal}）',
+            '总计 ${result.total} / 难度 ${result.request.difficulty}（掷骰 ${result.diceTotal}）',
       );
-      return _executeNode(node.builder(host.context, result), host, inline: false);
+      return _executeNode(node.builder(host.context, result), host,
+          inline: false);
     }
 
     if (node is Menu) {
@@ -418,7 +420,8 @@ class EraNodeRunner {
         if (idx != null && idx >= 0 && idx < visible.length) {
           picked = visible[idx];
         } else {
-          buffer.printL('请输入有效的选项编号 (0 - ${visible.length - 1})。', EngineColor.crimson);
+          buffer.printL(
+              '请输入有效的选项编号 (0 - ${visible.length - 1})。', EngineColor.crimson);
         }
       }
 
@@ -527,7 +530,8 @@ class EraNodeRunner {
     }
   }
 
-  void _renderOutputLeaf(EraNode node, TextBuffer buffer, {required bool inline}) {
+  void _renderOutputLeaf(EraNode node, TextBuffer buffer,
+      {required bool inline}) {
     if (node is SpacerLine) {
       buffer.lineBreak();
     } else if (node is Narrate) {
@@ -543,11 +547,13 @@ class EraNodeRunner {
       }
     } else if (node is Say) {
       buffer.batch(() {
-        buffer.print('「${node.speaker}」 ', color: node.speakerColor, bold: true);
+        buffer.print('「${node.speaker}」 ',
+            color: node.speakerColor, bold: true);
         buffer.printL(node.text, node.color, node.bold);
       });
     } else if (node is Heading) {
-      buffer.printHeader(node.title, subtitle: node.subtitle, color: node.color);
+      buffer.printHeader(node.title,
+          subtitle: node.subtitle, color: node.color);
     } else if (node is RuleLine) {
       buffer.drawLine(
         char: node.char,
