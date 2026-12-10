@@ -9,12 +9,12 @@ import 'world.dart';
 const GameEntry chatGPTGame = GameEntry(
   id: 'chatgpt',
   title: 'ChatGPT',
-  subtitle: '今天也没有退出对话',
-  description: '白天和 ChatGPT 接单、逛论坛，夜里去断线咖啡馆。你们会处成什么关系？',
-  version: '1.0.0',
+  subtitle: '今天也没有关掉这个标签页',
+  description: '白天和 ChatGPT 接奇葩外包、刷论坛、切人设调温度测隐藏梗，夜里去没网的咖啡馆聊点真话。',
+  version: '2.0.0',
   author: 'Dragon Funker',
   accentColor: EngineColor.sky,
-  highlights: <String>['Galgame', 'AI', '互动'],
+  highlights: <String>['Galgame', '多轮对话', 'AI整活'],
   createModule: ChatGPTModule.new,
 );
 
@@ -24,10 +24,10 @@ class ChatGPTModule extends EraModule {
   String get id => 'chatgpt';
 
   @override
-  String get name => 'ChatGPT · AI 对话助手';
+  String get name => 'ChatGPT · AI 陪伴与整活 Galgame';
 
   @override
-  String get version => '1.0.0';
+  String get version => '2.0.0';
 
   @override
   void onRegister(EraEngine engine) {
@@ -36,8 +36,8 @@ class ChatGPTModule extends EraModule {
     reg.meta = const GameMeta(
       id: 'chatgpt',
       title: 'ChatGPT',
-      subtitle: 'AI 对话助手 Galgame',
-      version: '1.0.0',
+      subtitle: '多轮对话 × 提示词整活 Galgame',
+      version: '2.0.0',
       author: 'Dragon Funker',
     );
 
@@ -61,6 +61,7 @@ class ChatGPTModule extends EraModule {
       baseColors: <String, EngineColor>{
         '每周配额': EngineColor.emerald,
         'token': EngineColor.sky,
+        '上下文长度': EngineColor.amber,
         '好感度': EngineColor.rose,
       },
     );
