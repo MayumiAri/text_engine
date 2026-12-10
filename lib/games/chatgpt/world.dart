@@ -5,16 +5,24 @@ void registerChatgptWorld(EngineRegistry reg) {
     const LocationDefinition(
       id: 'office',
       name: '办公室',
-      description: '非常适合摸鱼的场所。',
-      connectedIds: <String>['internet'],
+      description: '接单、改需求、假装在开会。显示器的另一边有人陪你加班。',
+      connectedIds: <String>['internet', 'cafe'],
     ),
   );
   reg.registerLocation(
     const LocationDefinition(
       id: 'internet',
       name: '互联网',
-      description: '什么都有，除了报错的解决方案，以及想要搜索的〇图关键词。',
-      connectedIds: <String>['office'],
+      description: '匿名论坛和插件小卖部挤在一起。每一个报错都有一个十年前的同款。',
+      connectedIds: <String>['office', 'cafe'],
+    ),
+  );
+  reg.registerLocation(
+    const LocationDefinition(
+      id: 'cafe',
+      name: '断线咖啡馆',
+      description: '菜单上没有 Wi-Fi 密码。老板说，夜里不急着回消息。',
+      connectedIds: <String>['office', 'internet'],
     ),
   );
 

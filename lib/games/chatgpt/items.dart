@@ -5,26 +5,52 @@ void registerChatgptItems(EngineRegistry reg) {
   reg.registerItem(
     ItemDefinition(
       id: 'gemini_cleaner',
-      name: 'Gemini清理器',
-      description: '用Gemini清理上下文，趁机节省 200 配额与 150万 token。',
-      type: ItemType.consumable,
+      name: 'Gemini 清理器',
+      description: '把堆积的上下文打包处理，最多恢复 200 配额和 150 token。',
       price: 40,
-      onUse: (ctx) => Sequence([
-        Mutate((tx) => tx
-          ..hp(200)
-          ..sp(150)),
-        Narrate('让Gemini干活，${ctx.target?.name}休息，配额 +200，token +150M。',
-            color: EngineColor.emerald),
-      ]),
+      onUse: (ctx) {
+        final quota = (ctx.hpMax - ctx.hp).clamp(0, 200);
+        final tokens = (ctx.spMax - ctx.sp).clamp(0, 150);
+        return Sequence([
+          Mutate((tx) => tx
+            ..hp(quota)
+            ..sp(tokens)),
+          Narrate('Gemini 清理完了旧标签页。配额 +$quota，token +$tokens。'),
+        ]);
+      },
+    ),
+  );
+  reg.registerItem(
+    ItemDefinition(
+      id: 'herbal_tea',
+      name: '办公室花草茶',
+      description: '摸鱼时泡一杯，最多恢复 100 token。',
+      price: 10,
+      onUse: (ctx) {
+        final tokens = (ctx.spMax - ctx.sp).clamp(0, 100);
+        return Sequence([
+          Mutate((tx) => tx.sp(tokens)),
+          Say(ctx.gptName, '你去泡茶的那会儿，我把草稿存好了。'),
+          Narrate('喝掉一杯花草茶，token +$tokens。'),
+        ]);
+      },
     ),
   );
   reg.registerItem(
     const ItemDefinition(
       id: 'gpt_plus',
       name: 'ChatGPT Plus',
-      description: '在各种活动中拾获的一个月订阅。',
+      description: '论坛打赏的游戏内兑换券，通过「兑换 ChatGPT Plus」一次性补满配额和 token。',
       type: ItemType.keyItem,
       price: 0,
+    ),
+  );
+  reg.registerShop(
+    const ShopDefinition(
+      id: 'chatgpt_plugin_shop',
+      name: '插件小卖部',
+      locationId: 'internet',
+      entries: [ShopItemEntry(itemId: 'gemini_cleaner')],
     ),
   );
 }

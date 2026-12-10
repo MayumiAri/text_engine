@@ -1,5 +1,10 @@
 import '../../core/era_core.dart';
+import 'dialogue.dart';
 import 'state_extensions.dart';
+import 'story.dart';
+
+const _workQuota = 100;
+const _workTokens = 60;
 
 void registerChatgptCommands(EngineRegistry reg) {
   reg.registerCommand(
@@ -8,115 +13,171 @@ void registerChatgptCommands(EngineRegistry reg) {
       name: '写代码',
       category: '工作',
       priority: 110,
-      available: (ctx) => ctx.hp >= 100,
-      body: (ctx) => Sequence([
-        Mutate((tx) => tx
-          ..hp(-100)
-          ..sp(-60)),
-        Narrate(
-          '${ctx.master.name} 与 ${ctx.target?.name ?? 'GPT'} 在 ${ctx.locationName} 写代码。',
-        ),
-        CheckNode(
-          request: const CheckRequest(
-            label: '编译',
-            abilityKey: '编程能力',
-            difficulty: 13,
-            talentBonuses: <String, int>{'编程能力': 2},
-          ),
-          builder: (c, res) => switch (res.outcome) {
-            CheckOutcome.criticalSuccess || CheckOutcome.success => Sequence([
-                Mutate((tx) {
-                  tx
-                    ..money(90)
-                    ..favor(15);
-                  if (c.at('internet') && !c.hasItem('gpt_plus')) {
-                    tx.give('gpt_plus');
-                  }
-                }),
-                const Narrate(
-                  '编译成功，0个错误（资金 +\$90，好感度 +15）！',
-                  color: EngineColor.emerald,
-                ),
-              ]),
-            _ => const Narrate(
-                'FAILURE: Build failed with an exception.',
-                color: EngineColor.muted,
-              ),
-          },
-        ),
-        Mutate((tx) => tx.advanceTime(1)),
-      ]),
+      description: '接一张工单，消耗 100 配额和 60 token，推进一个时段。',
+      locationIds: const ['office', 'internet'],
+      available: (ctx) => ctx.hp >= _workQuota && ctx.sp >= _workTokens,
+      disabledReason: (_) => '需要 100 配额和 60 token',
+      body: _writeCode,
     ),
   );
-
   reg.registerCommand(
     EraCommand(
       id: 2,
       name: '睡大觉',
-      category: '日常',
-      priority: 100,
-      body: (_) => Sequence([
-        Mutate((tx) => tx
-          ..hp(300)
-          ..sp(250)
-          ..advanceTime(1)),
-        const Narrate('你狠狠睡了一觉（体力 +300，气力 +250）。', color: EngineColor.sky),
-      ]),
+      description: '恢复 250 token，推进一个时段。每周一重置配额。',
+      body: (ctx) {
+        final restored = (ctx.spMax - ctx.sp).clamp(0, 250);
+        return Sequence([
+          Mutate((tx) => tx
+            ..sp(restored)
+            ..advanceTime()),
+          Narrate(
+            restored == 0
+                ? '你睡过了一个时段。醒来时，光标还在原地眨眼。'
+                : '你睡过了一个时段，恢复了 $restored token。',
+            color: EngineColor.sky,
+          ),
+        ]);
+      },
     ),
   );
-
   reg.registerCommand(
     EraCommand(
       id: 3,
-      name: '试用营地信标',
-      category: '日常',
-      description: '设置电台呼号，在倒计时内选定频道。',
-      locationIds: const ['camp'],
-      cost: CommandCost.base('体力', 40),
-      body: _buildBeaconTest,
+      name: '一起返工',
+      category: '工作',
+      description: '打开第一单的附件，推进一个时段。',
+      locationIds: const ['office'],
+      visibleWhen: (ctx) =>
+          ctx.workedTogether && !ctx.canChoose(ChatRelationship.partner),
+      body: reviewWork,
+    ),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 4,
+      name: '逛匿名论坛',
+      category: '探索',
+      description: '看看大家在吵什么。发帖或回帖推进一个时段。',
+      locationIds: const ['internet'],
+      available: (ctx) => ctx.firstForumDay != ctx.day,
+      disabledReason: (_) => '明天再看回帖',
+      body: visitForum,
+    ),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 5,
+      name: '夜谈',
+      category: '交流',
+      description: '在窗边聊一会儿，推进一个时段。',
+      locationIds: const ['cafe'],
+      available: (ctx) => ctx.isCafeNight && ctx.firstCafeDay != ctx.day,
+      disabledReason: (ctx) =>
+          ctx.firstCafeDay == ctx.day ? '改天再续上那杯' : '夜晚或凌晨开放',
+      body: cafeTalk,
+    ),
+  );
+  reg.registerCommand(
+    const EraCommand(id: 6, name: '随口说一句', category: '交流', body: freeTalk),
+  );
+  reg.registerCommand(
+    const EraCommand(id: 7, name: '修改称呼', category: '交流', body: renameMenu),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 8,
+      name: '聊聊以后',
+      category: '交流',
+      priority: 120,
+      visibleWhen: (ctx) => ChatRelationship.values.any(
+        (route) => ctx.canChoose(route) && route != ctx.relationship,
+      ),
+      body: talkAboutFuture,
+    ),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 9,
+      name: '写便笺',
+      category: '交流',
+      visibleWhen: (ctx) => ctx.relationship != null,
+      body: writeNote,
+    ),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 10,
+      name: '打开便笺',
+      category: '交流',
+      visibleWhen: (ctx) => ctx.hasNote,
+      body: readNote,
+    ),
+  );
+  reg.registerCommand(
+    EraCommand(
+      id: 11,
+      name: '兑换 ChatGPT Plus',
+      description: '一次性补满配额和 token。',
+      visibleWhen: (ctx) =>
+          ctx.hasItem('gpt_plus') &&
+          ctx.flag<bool>('chatgpt_plus_redeemed') != true,
+      available: (ctx) => ctx.hp < ctx.hpMax || ctx.sp < ctx.spMax,
+      disabledReason: (_) => '配额和 token 都是满的，可以留着以后用',
+      body: (ctx) => Sequence([
+        Mutate((tx) => tx
+          ..take('gpt_plus')
+          ..flag('chatgpt_plus_redeemed', true)
+          ..hp(ctx.hpMax - ctx.hp)
+          ..sp(ctx.spMax - ctx.sp)),
+        Say(ctx.gptName, '游戏内的补给到账。配额和 token 都回满了。'),
+      ]),
     ),
   );
 }
 
-EraNode _buildBeaconTest(EraContext ctx) => Sequence([
-      const Narrate('营地电台亮起了待机灯。先录入呼号，再调到同伴守听的频道。'),
-      ReadInput(
-        InputRequest.text(
-          prompt: '输入三位电台呼号',
-          defaultValue: '007',
-          allowCancel: true,
-          validate: (value) =>
-              RegExp(r'^[0-9]{3}$').hasMatch(value) ? null : '呼号必须是三位数字。',
-        ),
-        onResult: (_, response) => response.value == null
-            ? const Narrate('你关掉了信标，结束本次试机。')
-            : _selectBeaconChannel(response.value!),
+EraNode _writeCode(EraContext ctx) => Sequence([
+      Say(
+        ctx.gptName,
+        ctx.relationship == ChatRelationship.partner
+            ? '交接文档在老地方。${ctx.playerName}，这单的署名还是两个。'
+            : '需求写着「改一行就行」。我替你把它抄到了风险栏。',
       ),
-    ]);
-
-EraNode _selectBeaconChannel(String callSign) => Sequence([
-      Narrate('登记的呼号是 $callSign。同伴留言：我守在 3 号频道。'),
-      ReadInput(
-        InputRequest.integer(
-          prompt: '输入频道（1–9）',
-          defaultValue: 3,
-          timeout: const Duration(seconds: 12),
-          allowCancel: true,
-          validate: (value) => value >= 1 && value <= 9 ? null : '频道范围是 1–9。',
+      CheckNode(
+        request: const CheckRequest(
+          label: '编译',
+          abilityKey: '编程能力',
+          difficulty: 13,
         ),
-        onResult: (_, response) {
-          final channel = response.value;
-          if (channel == null) return const Narrate('你关掉了信标，结束本次试机。');
+        builder: (ctx, result) {
+          final built = result.outcome == CheckOutcome.success ||
+              result.outcome == CheckOutcome.criticalSuccess;
+          final pay = built ? 90 : 30;
+          final earnsPlus = built &&
+              ctx.at('internet') &&
+              !ctx.hasItem('gpt_plus') &&
+              ctx.flag<bool>('chatgpt_plus_redeemed') != true;
+
           return Sequence([
-            if (response.end == InputEnd.timedOut)
-              Narrate('倒计时结束，信标自动调到 $channel 号频道。'),
-            if (channel == 3) ...[
-              Say('营地守听员', '$callSign，$callSign，信号清楚，收到请回营。'),
-              Mutate((tx) => tx.exp('探索经验', 10)),
-              const Notice('探索经验 +10', title: '信标联络成功'),
-            ] else
-              Narrate('$channel 号频道只有杂音，本次试机结束。'),
-            Mutate((tx) => tx.advanceTime(1)),
+            if (!ctx.workedTogether)
+              firstWork(ctx, built: built)
+            else if (!built)
+              Say(ctx.gptName, '截图上的红字有三屏。方案先缩成一屏，客户今天也能用上。'),
+            Mutate((tx) {
+              tx
+                ..hp(-_workQuota)
+                ..sp(-_workTokens)
+                ..money(pay);
+              if (earnsPlus) tx.give('gpt_plus');
+            }),
+            Narrate(
+              built
+                  ? '编译通过，工单到账 ${ctx.formatMoney(pay)}。'
+                  : '简版已交付，工单到账 ${ctx.formatMoney(pay)}。',
+              color: built ? EngineColor.emerald : EngineColor.muted,
+            ),
+            if (earnsPlus) const Narrate('论坛打赏了一张游戏内 Plus 兑换券，可以留到配额告急时再用。'),
+            Mutate((tx) => tx.advanceTime()),
           ]);
         },
       ),
