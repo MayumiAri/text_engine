@@ -1,0 +1,33 @@
+import 'package:text_engine/core/era_core.dart';
+
+const guideId = 'guide';
+const _name = '向导';
+const _storyId = 'guide.first_meeting';
+
+EraNode guideGreeting(EraContext ctx) => ctx.targetIs(guideId)
+    ? const Say(_name, '如果你要走远，先看看营地里的地图。')
+    : const EmptyNode();
+
+void registerGuide(EngineRegistry reg) {
+  reg.registerCharacter(Character(id: guideId, name: _name, locationId: 'camp'));
+  reg.registerCommand(EraCommand(
+    id: 10,
+    name: '和向导交谈',
+    category: '互动',
+    visibleWhen: (ctx) => ctx.isCharacterHere(guideId),
+    body: (_) => const RunStory(_storyId),
+  ));
+  reg.registerStory(EraStory(
+    id: _storyId,
+    title: '出发之前',
+    nodes: {
+      'start': (_) => const Menu(
+        title: '想问向导什么？',
+        options: [
+          MenuOption(label: '问路', next: Say(_name, '沿着小路就能抵达瞭望台。')),
+          MenuOption(label: '道别', next: Say(_name, '一路顺风。')),
+        ],
+      ),
+    },
+  ));
+}

@@ -539,6 +539,13 @@ class Pause extends EraNode {
   const Pause({this.prompt = '点击控制台或按回车继续...'});
 }
 
+/// 等待现实时间后继续执行当前剧情。
+class Delay extends EraNode {
+  final Duration duration;
+
+  const Delay(this.duration);
+}
+
 /// 在 EraStory 节点图中跳转到目标具名节点
 class JumpTo extends EraNode {
   final String nodeId;

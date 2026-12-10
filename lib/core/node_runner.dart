@@ -15,6 +15,7 @@ abstract class NodeExecutionHost {
   Future<dynamic> waitInput({String? prompt});
   Future<InputResponse<T>> readInput<T extends Object>(InputRequest<T> request);
   Future<void> waitAnyKey({String prompt = '点击控制台或按回车继续...'});
+  Future<void> waitDelay(Duration duration);
 
   Future<void> onAdvanceTime(int slots);
   Future<void> onAdvanceMinutes(int minutes);
@@ -474,6 +475,11 @@ class EraNodeRunner {
     if (node is Pause) {
       await host.waitAnyKey(prompt: node.prompt);
       buffer.markAnchor();
+      return null;
+    }
+
+    if (node is Delay) {
+      await host.waitDelay(node.duration);
       return null;
     }
 

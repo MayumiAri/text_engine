@@ -118,7 +118,8 @@ class EngineRegistry {
       _locations[location.id] = location;
   LocationDefinition? getLocation(String id) => _locations[id];
 
-  void registerCharacter(Character character, {CharacterLocationResolver? location}) {
+  void registerCharacter(Character character,
+      {CharacterLocationResolver? location}) {
     _characterTemplates[character.id] = character.clone();
     if (location == null) {
       _characterLocations.remove(character.id);
@@ -150,6 +151,7 @@ class EngineRegistry {
   }
 
   void registerEvent(EraEvent event) => _events[event.id] = event;
+  EraEvent? getEvent(String id) => _events[id];
 
   void registerStory(EraStory story) => _stories[story.id] = story;
   EraStory? getStory(String id) => _stories[id];

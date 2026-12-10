@@ -1,0 +1,44 @@
+import 'package:text_engine/core/era_core.dart';
+
+import 'characters/guide.dart';
+import 'commands.dart';
+import 'world.dart';
+
+const _gameId = '@@GAME_ID@@';
+const _title = @@GAME_TITLE@@;
+const _version = '0.1.0';
+
+const @@GAME_ENTRY@@ = GameEntry(
+  id: _gameId,
+  title: _title,
+  subtitle: '从营地出发',
+  description: '和向导打个招呼，然后决定去哪里。',
+  version: _version,
+  createModule: @@GAME_CLASS@@Module.new,
+);
+
+class @@GAME_CLASS@@Module extends EraModule {
+  @override
+  String get id => _gameId;
+
+  @override
+  String get name => _title;
+
+  @override
+  String get version => _version;
+
+  @override
+  void onRegister(EraEngine engine) {
+    final reg = engine.registry;
+    reg.meta = const GameMeta(id: _gameId, title: _title, version: _version);
+    reg.initialState = const InitialStateConfig(
+      startLocationId: 'camp',
+      masterId: 'player',
+      targetId: guideId,
+    );
+    reg.uiConfig = const GameUiConfig(hubHeaderBuilder: guideGreeting);
+    registerWorld(reg);
+    registerCommands(reg);
+    registerGuide(reg);
+  }
+}

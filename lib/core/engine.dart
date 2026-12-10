@@ -31,6 +31,7 @@ enum InputWaitMode {
 enum ActionCheckpointKind {
   command,
   story,
+  event,
 }
 
 /// 行动执行前的轻量内存快照（用于热重载后无损回滚并重放最新代码）
@@ -159,6 +160,7 @@ class EraEngine extends EraContext
   final List<_PresentedScene> _presentedScenes = [];
   Completer<dynamic>? _inputCompleter;
   _TypedInput? _typedInput;
+  ({Timer timer, Completer<void> completion})? _pendingDelay;
   InputWaitMode _waitMode = InputWaitMode.none;
   bool _isWaitingSceneInput = false;
   int? _commandGeneration;
@@ -613,6 +615,30 @@ class EraEngine extends EraContext
     return true;
   }
 
+  /// 开发者调试：直接执行指定事件，跳过触发条件且不消耗一次性触发记录。
+  Future<bool> debugTriggerEvent(String eventId) async {
+    final event = registry.getEvent(eventId);
+    if (event == null) return false;
+
+    _cancelPendingInput();
+    final gen = ++_sessionGeneration;
+    if (state.characters.isEmpty) await _initializeNewGameState();
+    if (_sessionGeneration != gen) return false;
+
+    final cp = ActionCheckpoint(
+      kind: ActionCheckpointKind.event,
+      targetId: event.id,
+      label: event.title.isNotEmpty ? event.title : event.id,
+      preStateJson: state.toJson(),
+      capturedAt: DateTime.now(),
+    );
+    _lastActionCheckpoint = cp;
+    buffer.clear();
+    await scenes.resetTo(createMainScene(), this);
+    unawaited(_runLoopWithAction(gen, cp));
+    return true;
+  }
+
   /// 开发者调试：直接试跑任意已注册指令（默认忽略地点与体力限制）。
   Future<bool> debugExecuteCommand(
     int commandId, {
@@ -700,13 +726,11 @@ class EraEngine extends EraContext
 
     if (skipTitle) {
       await _initializeNewGameState();
-      await scenes.resetTo(createMainScene(), this);
-      await _emitLifecycle(EngineLifecycleEvent.onGameStart);
+      await _openMainSession(gen, EngineLifecycleEvent.onGameStart);
     } else {
       await scenes.resetTo(createTitleScene(), this);
+      unawaited(_runLoop(gen));
     }
-
-    unawaited(_runLoop(gen));
   }
 
   /// 直接从指定存档槽位启动（供游戏库主页「继续自动存档」一键直达；若槽位不存在则回退标题页）
@@ -724,16 +748,15 @@ class EraEngine extends EraContext
     final gen = ++_sessionGeneration;
     buffer.clear();
     await _initializeNewGameState();
+    if (_sessionGeneration != gen) return;
 
     buffer.printHeader(
       registry.meta.title,
       subtitle: '新旅程启程',
       color: EngineColor.accent,
     );
-    await scenes.resetTo(createMainScene(), this);
-    await _emitLifecycle(EngineLifecycleEvent.onGameStart);
-    await saveManager.autoSave(state: state, locationName: locationName);
-    unawaited(_runLoop(gen));
+    await _openMainSession(gen, EngineLifecycleEvent.onGameStart,
+        autoSave: true);
   }
 
   @override
@@ -757,9 +780,28 @@ class EraEngine extends EraContext
       title: '读档完成',
       tone: CalloutTone.success,
     );
-    await scenes.resetTo(createMainScene(), this);
-    await _emitLifecycle(EngineLifecycleEvent.onGameLoaded);
-    unawaited(_runLoop(gen));
+    await _openMainSession(gen, EngineLifecycleEvent.onGameLoaded);
+  }
+
+  Future<void> _openMainSession(
+    int generation,
+    EngineLifecycleEvent openingEvent, {
+    bool autoSave = false,
+  }) async {
+    try {
+      _ensureSession(generation);
+      await scenes.resetTo(createMainScene(), this);
+      _ensureSession(generation);
+      await _emitLifecycle(openingEvent);
+      _ensureSession(generation);
+      if (autoSave) {
+        await saveManager.autoSave(state: state, locationName: locationName);
+        _ensureSession(generation);
+      }
+      unawaited(_runLoop(generation));
+    } on _SessionCancelledException {
+      // 开场事件可等待输入。切换会话时，旧开场与旧主循环一样直接退出。
+    }
   }
 
   Future<void> _initializeNewGameState() async {
@@ -787,30 +829,32 @@ class EraEngine extends EraContext
       initialTask: () async {
         _replayGeneration = generation;
         try {
-          if (cp.kind == ActionCheckpointKind.command) {
-            final cmdId = int.tryParse(cp.targetId);
-            final cmd = cmdId != null ? registry.getCommand(cmdId) : null;
-            if (cmd != null) {
-              await executeCommand(cmd);
-            } else {
-              buffer.printCallout(
-                '指令 [${cp.targetId}] 在最新代码中已移除或改号。',
-                title: '热重放提示',
-                tone: CalloutTone.warning,
-              );
-            }
-          } else {
-            final story = registry.getStory(cp.targetId);
-            if (story != null) {
-              await runner.runStory(story, this);
-            } else {
-              buffer.printCallout(
-                '剧情「${cp.targetId}」在最新代码中已移除或改名。',
-                title: '热重放提示',
-                tone: CalloutTone.warning,
-              );
-            }
+          switch (cp.kind) {
+            case ActionCheckpointKind.command:
+              final cmdId = int.tryParse(cp.targetId);
+              final cmd = cmdId != null ? registry.getCommand(cmdId) : null;
+              if (cmd != null) {
+                await executeCommand(cmd);
+                return;
+              }
+            case ActionCheckpointKind.story:
+              final story = registry.getStory(cp.targetId);
+              if (story != null) {
+                await runner.runStory(story, this);
+                return;
+              }
+            case ActionCheckpointKind.event:
+              final event = registry.getEvent(cp.targetId);
+              if (event != null) {
+                await runNode(event.build());
+                return;
+              }
           }
+          buffer.printCallout(
+            '「${cp.label}」（${cp.targetId}）在最新代码中已移除或更改 ID。',
+            title: '热重放提示',
+            tone: CalloutTone.warning,
+          );
         } finally {
           if (_replayGeneration == generation) _replayGeneration = null;
         }
@@ -822,6 +866,7 @@ class EraEngine extends EraContext
     int generation, {
     Future<void> Function()? initialTask,
   }) async {
+    if (_sessionGeneration != generation) return;
     _isRunning = true;
     notifyListeners();
 
@@ -888,6 +933,12 @@ class EraEngine extends EraContext
   }
 
   void _cancelPendingInput() {
+    final delay = _pendingDelay;
+    _pendingDelay = null;
+    if (delay != null) {
+      delay.timer.cancel();
+      delay.completion.completeError(const _SessionCancelledException());
+    }
     final completer = _inputCompleter;
     _clearPendingInput();
     if (completer != null && !completer.isCompleted) {
@@ -1098,6 +1149,21 @@ class EraEngine extends EraContext
 
   @override
   Future<dynamic> waitInput({String? prompt}) => _waitForInput(prompt: prompt);
+
+  @override
+  Future<void> waitDelay(Duration duration) async {
+    if (duration <= Duration.zero) return;
+    _cancelPendingInput();
+    final generation = _sessionGeneration;
+    final completion = Completer<void>();
+    final timer = Timer(duration, () {
+      _pendingDelay = null;
+      completion.complete();
+    });
+    _pendingDelay = (timer: timer, completion: completion);
+    await completion.future;
+    _ensureSession(generation);
+  }
 
   @override
   Future<InputResponse<T>> readInput<T extends Object>(
@@ -1437,17 +1503,26 @@ class EraEngine extends EraContext
     EngineLifecycleEvent type, {
     Map<String, dynamic> metadata = const <String, dynamic>{},
   }) async {
+    final generation = _sessionGeneration;
+    Future<void> runInSession(EraNode node) async {
+      _ensureSession(generation);
+      await runNode(node);
+      _ensureSession(generation);
+    }
+
     await eventBus.emit(
       type: type,
       ctx: this,
-      runNode: runNode,
+      runNode: runInSession,
       metadata: metadata,
     );
+    _ensureSession(generation);
     await eventDispatcher.dispatch(
       trigger: type,
       registeredEvents: registry.events,
       ctx: this,
-      runNode: runNode,
+      runNode: runInSession,
+      scope: generation,
     );
   }
 

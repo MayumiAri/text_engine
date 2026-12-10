@@ -8,7 +8,7 @@ import 'theme.dart';
 
 /// 桌面端开发者热重载与调试工具栏（仅在 `kDebugMode` 下渲染，Release 打包零负担）。
 /// 提供热重载实时反馈、手动热刷新（F5）、断点无损重放上一步（F6）、自动重放开关、
-/// 剧情/指令/地点直达跳转、数值速调与一键重置本局。
+/// 剧情、指令、事件与地点直达测试，支持数值速调与一键重置本局。
 class DevDebugToolbar extends StatefulWidget {
   final EraEngine engine;
   final VoidCallback? onManualHotReload;
@@ -256,7 +256,7 @@ class _DevChipButton extends StatelessWidget {
   }
 }
 
-/// 开发者直达测试弹窗：无需走前置流程，直接拉起任意剧情、指令或瞬移至任意地点。
+/// 开发者直达测试弹窗，支持直接试跑指令、剧情、事件与地点跳转。
 class _DevJumpDialog extends StatefulWidget {
   final EraEngine engine;
 
@@ -274,13 +274,14 @@ class _DevJumpDialog extends StatefulWidget {
 }
 
 class _DevJumpDialogState extends State<_DevJumpDialog> {
-  int _tabIndex = 0; // 0: 指令, 1: 剧情, 2: 地点
+  int _tabIndex = 0;
 
   @override
   Widget build(BuildContext context) {
     final reg = widget.engine.registry;
     final commands = reg.commands;
     final stories = reg.scripts.values.toList();
+    final events = reg.events;
     final locations = reg.locations.values.toList();
 
     return Dialog(
@@ -312,7 +313,7 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
               ),
               const SizedBox(height: 6),
               const Text(
-                '直接试跑任意已注册指令、拉起指定剧情或瞬移至目标地点（试跑后可按 F6 随时重放）。',
+                '直接运行指令、剧情或事件，也可以瞬移至目标地点。按 F6 重放上一次试跑。',
                 style: TextStyle(color: ConsolePalette.textMuted, fontSize: 12.5),
               ),
               const SizedBox(height: 14),
@@ -329,7 +330,8 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
                   children: [
                     _buildTab(0, '指令 (${commands.length})'),
                     _buildTab(1, '剧情 (${stories.length})'),
-                    _buildTab(2, '地点 (${locations.length})'),
+                    _buildTab(2, '事件 (${events.length})'),
+                    _buildTab(3, '地点 (${locations.length})'),
                   ],
                 ),
               ),
@@ -339,6 +341,7 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
                 child: switch (_tabIndex) {
                   0 => _buildCommandList(commands),
                   1 => _buildStoryList(stories),
+                  2 => _buildEventList(events),
                   _ => _buildLocationList(locations),
                 },
               ),
@@ -499,6 +502,35 @@ class _DevJumpDialogState extends State<_DevJumpDialog> {
                 child: const Text('拉起剧情', style: TextStyle(fontSize: 12)),
               ),
             ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildEventList(List<EraEvent> events) {
+    if (events.isEmpty) {
+      return const Center(
+        child: Text('当前游戏尚未注册事件。',
+            style: TextStyle(color: ConsolePalette.textMuted)),
+      );
+    }
+    return ListView.separated(
+      itemCount: events.length,
+      separatorBuilder: (_, __) =>
+          const Divider(height: 1, color: ConsolePalette.border),
+      itemBuilder: (context, index) {
+        final event = events[index];
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(event.title.isEmpty ? event.id : event.title),
+          subtitle: Text('${event.id} · ${event.trigger.name}'),
+          trailing: OutlinedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              unawaited(widget.engine.debugTriggerEvent(event.id));
+            },
+            child: const Text('试跑事件'),
           ),
         );
       },

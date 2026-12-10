@@ -43,6 +43,8 @@ lib/games/my_game/
 
 ## 3. 五分钟新建并装配一款游戏
 
+使用 VS Code 时，可以用仓库自带的 [ERA Dart Snippets](../tools/vscode-era-snippets/README.md) 扩展生成游戏骨架，或在 Dart 文件里输入 `era` 使用代码片段。命令面板中的 `ERA: 新建游戏骨架` 会创建模组、世界、指令和独立角色文件，并将游戏加入游戏库。
+
 ### 第一步：复制模板目录
 
 将 `lib/games/starter_template/` 整份复制并重命名为 `lib/games/cyber_station/`，将入口文件改为 `cyber_station.dart`：

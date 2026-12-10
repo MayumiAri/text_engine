@@ -1,0 +1,284 @@
+{
+  "ERA 导入": {
+    "prefix": "eraimport",
+    "description": "导入 ERA 引擎的公开 API",
+    "body": ["import 'package:text_engine/core/era_core.dart';", "$0"]
+  },
+  "ERA 模组": {
+    "prefix": "eramodule",
+    "description": "单文件 GameEntry 与可启动的 EraModule",
+    "body": [
+      "import 'package:text_engine/core/era_core.dart';",
+      "",
+      "const _gameId = '${1:my_game}';",
+      "const _title = '${2:游戏标题}';",
+      "",
+      "const ${3:myGame} = GameEntry(",
+      "  id: _gameId,",
+      "  title: _title,",
+      "  subtitle: '${4:一句话介绍}',",
+      "  description: '${5:游戏简介}',",
+      "  createModule: ${6:MyGame}Module.new,",
+      ");",
+      "",
+      "class ${6}Module extends EraModule {",
+      "  @override",
+      "  String get id => _gameId;",
+      "",
+      "  @override",
+      "  String get name => _title;",
+      "",
+      "  @override",
+      "  void onRegister(EraEngine engine) {",
+      "    final reg = engine.registry;",
+      "    reg.meta = const GameMeta(id: _gameId, title: _title);",
+      "    reg.initialState = const InitialStateConfig(",
+      "      startLocationId: '${7:camp}',",
+      "      masterId: '${8:player}',",
+      "    );",
+      "    reg.registerLocation(const LocationDefinition(",
+      "      id: '$7',",
+      "      name: '${9:营地}',",
+      "      description: '${10:故事从这里开始。}',",
+      "    ));",
+      "    reg.registerCharacter(Character(id: '$8', name: '${11:旅人}'));",
+      "    $0",
+      "  }",
+      "}"
+    ]
+  },
+  "ERA 独立角色文件": {
+    "prefix": "eracharfile",
+    "description": "角色注册函数、问候、专属互动与剧情，适合新建角色文件",
+    "body": [
+      "import 'package:text_engine/core/era_core.dart';",
+      "",
+      "const ${1:guide}Id = '${2:guide}';",
+      "const _name = '${3:向导}';",
+      "const _storyId = '$2.${4:first_meeting}';",
+      "",
+      "EraNode ${1}Greeting(EraContext ctx) => ctx.targetIs(${1}Id)",
+      "    ? const Say(_name, '${5:你好，旅人。}')",
+      "    : const EmptyNode();",
+      "",
+      "void register${6:Guide}(EngineRegistry reg) {",
+      "  reg.registerCharacter(Character(",
+      "    id: ${1}Id,",
+      "    name: _name,",
+      "    locationId: '${7:camp}',",
+      "  ));",
+      "  reg.registerCommand(EraCommand(",
+      "    id: ${8:10},",
+      "    name: '和$3交谈',",
+      "    category: '互动',",
+      "    visibleWhen: (ctx) => ctx.isCharacterHere(${1}Id),",
+      "    body: (_) => const RunStory(_storyId),",
+      "  ));",
+      "  reg.registerStory(EraStory(",
+      "    id: _storyId,",
+      "    title: '${9:初次见面}',",
+      "    nodes: {",
+      "      'start': (_) => const Say(_name, '${10:你来得正好。}'),",
+      "    },",
+      "  ));",
+      "  $0",
+      "}"
+    ]
+  },
+  "ERA 注册角色": {
+    "prefix": "erachar",
+    "description": "注册带初始地点和基础数值的 Character",
+    "body": [
+      "reg.registerCharacter(Character(",
+      "  id: '${1:npc_id}',",
+      "  name: '${2:角色名字}',",
+      "  locationId: '${3:camp}',",
+      "  bases: {'${4:好感度}': CharacterBase(current: ${5:0}, max: ${6:100})},",
+      "));$0"
+    ]
+  },
+  "ERA 注册地点": {
+    "prefix": "eralocation",
+    "description": "注册地点和相邻地点",
+    "body": [
+      "reg.registerLocation(const LocationDefinition(",
+      "  id: '${1:camp}',",
+      "  name: '${2:营地}',",
+      "  description: '${3:你在这里看见了一堆篝火。}',",
+      "  connectedIds: [${4}],",
+      "));$0"
+    ]
+  },
+  "ERA 场景": {
+    "prefix": "erascene",
+    "description": "自定义 EraScene，包含返回按钮",
+    "body": [
+      "class ${1:MyScene} extends EraScene {",
+      "  @override",
+      "  String get id => '${2:my_scene}';",
+      "",
+      "  @override",
+      "  String get title => '${3:场景标题}';",
+      "",
+      "  @override",
+      "  EraNode build(EraContext ctx) => Sequence([",
+      "        Heading(title),",
+      "        $0",
+      "        ActionButton(commandId: 0, label: '返回', onPressed: (_) => const PopScene()),",
+      "      ]);",
+      "}"
+    ]
+  },
+  "ERA 节点组件": {
+    "prefix": "eranode",
+    "description": "声明可复用的 StatelessEraNode 组件",
+    "body": [
+      "class ${1:MyNode} extends StatelessEraNode {",
+      "  const ${1}();",
+      "",
+      "  @override",
+      "  EraNode build(EraContext ctx) => ${2:const EmptyNode()};",
+      "}",
+      "$0"
+    ]
+  },
+  "ERA 指令": {
+    "prefix": "eracommand",
+    "description": "注册 EraCommand 及其节点树",
+    "body": [
+      "reg.registerCommand(EraCommand(",
+      "  id: ${1:1},",
+      "  name: '${2:观察四周}',",
+      "  category: '${3:探索}',",
+      "  body: (ctx) => Sequence([",
+      "    const Narrate('${4:你看了看四周。}'),",
+      "    $0",
+      "  ]),",
+      "));"
+    ]
+  },
+  "ERA 带条件和消耗的指令": {
+    "prefix": "eracost",
+    "description": "限地点行动。资源不足时置灰，消耗由引擎结算",
+    "body": [
+      "reg.registerCommand(EraCommand(",
+      "  id: ${1:1},",
+      "  name: '${2:巡查周围}',",
+      "  category: '${3:探索}',",
+      "  locationIds: ['${4:camp}'],",
+      "  cost: CommandCost.base('${5:体力}', ${6:10}),",
+      "  body: (ctx) => Sequence([",
+      "    const Narrate('${7:你绕着营地走了一圈。}'),",
+      "    Mutate((tx) => tx.advanceTime()),",
+      "    $0",
+      "  ]),",
+      "));"
+    ]
+  },
+  "ERA 具名剧情": {
+    "prefix": "erastory",
+    "description": "注册带剧情入口和跳转示例的 EraStory",
+    "body": [
+      "reg.registerStory(EraStory(",
+      "  id: '${1:story_id}',",
+      "  title: '${2:剧情标题}',",
+      "  nodes: {",
+      "    'start': (_) => const Sequence([",
+      "      Narrate('${3:故事的开头。}'),",
+      "      JumpTo('${4:ending}'),",
+      "    ]),",
+      "    '$4': (_) => const Narrate('${5:故事告一段落。}'),",
+      "  },",
+      "));$0"
+    ]
+  },
+  "ERA 条件事件": {
+    "prefix": "eraevent",
+    "description": "进入指定地点后触发一次具名剧情",
+    "body": [
+      "reg.registerEvent(EraEvent(",
+      "  id: '${1:event_id}',",
+      "  title: '${2:事件标题}',",
+      "  trigger: EngineLifecycleEvent.${3|onLocationChanged,onAfterCommand,onGameStart,onTimeAdvanced|},",
+      "  when: (ctx) => ctx.at('${4:camp}'),",
+      "  body: (_) => const RunStory('${5:story_id}'),",
+      "));$0"
+    ]
+  },
+  "ERA 对话": {
+    "prefix": "erasay",
+    "description": "输出一句角色对话",
+    "body": "const Say('${1:角色}', '${2:台词}')$0"
+  },
+  "ERA 选项菜单": {
+    "prefix": "eramenu",
+    "description": "在剧情或指令节点树里等待玩家选择",
+    "body": [
+      "const Menu(",
+      "  title: '${1:你打算怎么做？}',",
+      "  options: [",
+      "    MenuOption(label: '${2:继续前进}', next: Narrate('${3:你迈出一步。}')),",
+      "    MenuOption(label: '${4:暂且离开}', next: Narrate('${5:你转身离开。}')),",
+      "  ],",
+      ")$0"
+    ]
+  },
+  "ERA 场景按钮": {
+    "prefix": "erabutton",
+    "description": "在 EraScene.build 中声明一个可点击行动",
+    "body": [
+      "ActionButton(",
+      "  label: '${1:行动名}',",
+      "  onPressed: (_) => ${2:const EmptyNode()},",
+      ")$0"
+    ]
+  },
+  "ERA 输入": {
+    "prefix": "erainput",
+    "description": "读取整数并处理取消或有效结果",
+    "body": [
+      "ReadInput<int>(",
+      "  InputRequest.integer(",
+      "    prompt: '${1:输入数量}',",
+      "    allowCancel: true,",
+      "    validate: (value) => value > 0 ? null : '请输入正整数。',",
+      "  ),",
+      "  onResult: (ctx, result) => switch (result.value) {",
+      "    final int value => Narrate('选择了 \\$value。'),",
+      "    null => const Narrate('${2:你取消了输入。}'),",
+      "  },",
+      ")$0"
+    ]
+  },
+  "ERA 检定": {
+    "prefix": "eracheck",
+    "description": "用 CheckNode 分流成功与失败",
+    "body": [
+      "CheckNode(",
+      "  request: const CheckRequest(",
+      "    label: '${1:线索辨识}',",
+      "    abilityKey: '${2:洞察}',",
+      "    difficulty: ${3:12},",
+      "  ),",
+      "  builder: (ctx, result) => switch (result.outcome) {",
+      "    CheckOutcome.criticalSuccess || CheckOutcome.success => const Narrate('${4:你发现了一条线索。}'),",
+      "    _ => const Narrate('${5:你暂时没有发现线索。}'),",
+      "  },",
+      ")$0"
+    ]
+  },
+  "ERA 状态读写扩展": {
+    "prefix": "eraext",
+    "description": "为 EraContext 和 StateTx 成对声明属性读写",
+    "body": [
+      "extension ${1:MyGame}Context on EraContext {",
+      "  int get ${2:hp} => base('${3:体力}');",
+      "}",
+      "",
+      "extension ${1}StateTx on StateTx {",
+      "  void $2(int delta) => base('$3', delta);",
+      "}",
+      "$0"
+    ]
+  }
+}

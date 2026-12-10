@@ -1,0 +1,22 @@
+import 'package:text_engine/core/era_core.dart';
+
+void registerCommands(EngineRegistry reg) {
+  reg.registerCommand(EraCommand(
+    id: 1,
+    name: '观察四周',
+    category: '探索',
+    cost: CommandCost.base('体力', 10),
+    body: (ctx) => Sequence([
+      Narrate('你在${ctx.locationName}仔细观察了一阵。'),
+      Mutate((tx) => tx.advanceTime()),
+    ]),
+  ));
+  reg.registerCommand(EraCommand(
+    id: 2,
+    name: '歇一会儿',
+    body: (_) => Sequence([
+      const Narrate('你找了个安静的地方坐下来。'),
+      Mutate((tx) => tx..base('体力', 20)..advanceTime()),
+    ]),
+  ));
+}

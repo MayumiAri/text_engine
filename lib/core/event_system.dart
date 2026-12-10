@@ -127,12 +127,18 @@ class EraEvent {
     this.chance = 1.0,
     this.when,
   });
+
+  /// 构建事件输出，供正常触发和开发期试跑共用。
+  EraNode build() => Sequence([
+        Notice('触发事件：$title', tone: CalloutTone.story),
+        NodeBuilder(body),
+      ]);
 }
 
 /// 条件事件调度器：在生命周期时机按优先级筛选并执行满足条件的 [EraEvent]（带防重入锁）。
 class EventDispatcher {
   final Random _rng;
-  bool _isDispatching = false;
+  final Set<Object?> _activeDispatches = {};
 
   EventDispatcher({Random? rng}) : _rng = rng ?? Random();
 
@@ -142,9 +148,9 @@ class EventDispatcher {
     required EraContext ctx,
     required Future<void> Function(EraNode node) runNode,
     int maxTriggersPerPass = 1,
+    Object? scope,
   }) async {
-    if (_isDispatching) return const <EraEvent>[];
-    _isDispatching = true;
+    if (!_activeDispatches.add(scope)) return const <EraEvent>[];
     final executed = <EraEvent>[];
 
     try {
@@ -164,15 +170,10 @@ class EventDispatcher {
         state.markEventTriggered(event.id, cooldownTurns: event.cooldownTurns);
         executed.add(event);
 
-        await runNode(
-          Sequence([
-            Notice('触发事件：${event.title}', tone: CalloutTone.story),
-            NodeBuilder(event.body),
-          ]),
-        );
+        await runNode(event.build());
       }
     } finally {
-      _isDispatching = false;
+      _activeDispatches.remove(scope);
     }
 
     return executed;

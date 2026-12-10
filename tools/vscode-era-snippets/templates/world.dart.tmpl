@@ -1,0 +1,21 @@
+import 'package:text_engine/core/era_core.dart';
+
+void registerWorld(EngineRegistry reg) {
+  reg.registerLocation(const LocationDefinition(
+    id: 'camp',
+    name: '营地',
+    description: '篝火边留着一张通往瞭望台的地图。',
+    connectedIds: ['lookout'],
+  ));
+  reg.registerLocation(const LocationDefinition(
+    id: 'lookout',
+    name: '瞭望台',
+    description: '站在这里能看见远处的灯火。',
+    connectedIds: ['camp'],
+  ));
+  reg.registerCharacter(Character(
+    id: 'player',
+    name: '旅人',
+    bases: {'体力': CharacterBase(current: 100, max: 100)},
+  ));
+}

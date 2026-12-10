@@ -1,0 +1,16 @@
+{
+  "name": "era-dart-snippets",
+  "displayName": "ERA Dart Snippets",
+  "description": "用于 text_engine 的 Dart 代码片段与游戏骨架生成器",
+  "version": "0.1.1",
+  "publisher": "text-engine-local",
+  "engines": {"vscode": "^1.95.0"},
+  "categories": ["Snippets"],
+  "main": "./extension.js",
+  "files": ["extension.js", "scaffold.js", "snippets", "templates"],
+  "scripts": {"test": "node --test"},
+  "contributes": {
+    "commands": [{"command": "era.newGame", "title": "新建游戏骨架", "category": "ERA"}],
+    "snippets": [{"language": "dart", "path": "./snippets/dart.json"}]
+  }
+}
